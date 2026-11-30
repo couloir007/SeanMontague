@@ -334,8 +334,22 @@ class MultilingualNodeTest extends BrowserTestBase {
       $this->assertSession()->statusCodeEquals(404);
     }
 
-    // The admin may purge all the translations.
+    // A purge or restore URL for a translation the entity doesn't have is not
+    // found.
     $this->drupalLogin($this->adminUser);
+    $english_only_node = $this->drupalCreateNode(['langcode' => 'en']);
+    $english_only_node->delete();
+    $english_only_nid = $english_only_node->id();
+    $this->drupalGet("/node/$english_only_nid/purge/en", ['query' => ['in_trash' => 1]]);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->drupalGet("/node/$english_only_nid/restore/en", ['query' => ['in_trash' => 1]]);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->drupalGet("/node/$english_only_nid/purge/sv", ['query' => ['in_trash' => 1]]);
+    $this->assertSession()->statusCodeEquals(404);
+    $this->drupalGet("/node/$english_only_nid/restore/sv", ['query' => ['in_trash' => 1]]);
+    $this->assertSession()->statusCodeEquals(404);
+
+    // The admin may purge all the translations.
     $this->drupalGet('/admin/content/trash');
     $this->assertSession()->linkByHrefExists("/node/$nid/purge");
     $this->assertSession()->linkByHrefExists("/node/$nid/purge/sv");

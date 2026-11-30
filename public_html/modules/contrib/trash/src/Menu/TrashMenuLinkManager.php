@@ -34,7 +34,7 @@ class TrashMenuLinkManager implements MenuLinkManagerInterface {
   protected ?TrashManagerInterface $trashManager = NULL;
 
   /**
-   * The inner manager owns the plugin cache, so this decorator sets no cache.
+   * A cache backend isn't needed. The menu tree storage caches definitions.
    *
    * @phpstan-ignore pluginManagerSetsCacheBackend.missingCacheBackend
    */

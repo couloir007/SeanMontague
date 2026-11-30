@@ -11,7 +11,9 @@ use Drupal\Tests\workspaces\Kernel\WorkspaceTestTrait;
 use Drupal\trash\Trash;
 use Drupal\trash\TrashWorkspacesHooks;
 use Drupal\workspaces\Entity\Workspace;
+use Drupal\workspaces\Event\WorkspacePrePublishEvent;
 use Drupal\workspaces\Hook\WorkspacesHooks;
+use Drupal\workspaces\WorkspacePublishException;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -205,6 +207,18 @@ class TrashWorkspacesTest extends TrashKernelTestBase {
     $this->assertSame('Edited in stage', $storage->load($edited_node->id())->getTitle());
 
     $this->switchToLive();
+
+    // A publish that an earlier subscriber stops keeps the trash context.
+    $stop = static fn (WorkspacePrePublishEvent $event) => $event->stopPublishing();
+    \Drupal::service('event_dispatcher')->addListener(WorkspacePrePublishEvent::class, $stop, 100);
+    try {
+      $this->workspaces['stage']->publish();
+      $this->fail('The publish is stopped.');
+    }
+    catch (WorkspacePublishException) {
+      $this->assertSame('active', \Drupal::service('trash.manager')->getTrashContext());
+    }
+    \Drupal::service('event_dispatcher')->removeListener(WorkspacePrePublishEvent::class, $stop);
 
     // Publish the workspace and check that both nodes are now deleted in Live.
     $this->workspaces['stage']->publish();

@@ -8,6 +8,7 @@ use Drupal\Core\DependencyInjection\AutowireTrait;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\user\EntityOwnerInterface;
 
 /**
  * Provides dynamic permissions for trash-enabled entity types.
@@ -54,6 +55,16 @@ class TrashPermissions implements ContainerInjectionInterface {
           'description' => $this->t('Users with this permission will be able to permanently delete (purge) trashed entities from the system.'),
         ],
       ];
+
+      // Only entity types with an owner can be restored by their owner.
+      if ($definition->entityClassImplements(EntityOwnerInterface::class)) {
+        $perms["restore own $entity_type_id entities"] = [
+          'title' => $this->t('Restore own %type entities from the trash bin', [
+            '%type' => $definition->getLabel(),
+          ]),
+          'description' => $this->t('Users with this permission will be able to restore the trashed entities they own.'),
+        ];
+      }
 
       // The per-translation permissions only make sense for translatable types.
       if ($definition->isTranslatable()) {

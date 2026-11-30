@@ -161,7 +161,7 @@ class TrashIgnoreTest extends BrowserTestBase {
       'cookies' => $this->getSessionCookies(),
       'http_errors' => FALSE,
     ]);
-    $this->assertEquals(200, $response->getStatusCode());
+    $this->assertSame(200, $response->getStatusCode());
 
     $storage = $this->container->get('entity_type.manager')->getStorage('node');
     $reloaded = $this->container->get('trash.manager')

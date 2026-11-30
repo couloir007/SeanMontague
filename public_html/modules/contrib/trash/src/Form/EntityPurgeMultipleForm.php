@@ -199,7 +199,6 @@ class EntityPurgeMultipleForm extends ConfirmFormBase implements BaseFormIdInter
     $delete_translations = [];
     $inaccessible_entities = [];
 
-    /** @var \Drupal\Core\Entity\EntityInterface[] $entities */
     $entities = $this->entityTypeManager->getStorage($this->entityTypeId)->loadMultiple(array_keys($this->selection));
 
     foreach ($this->selection as $id => $selected_langcodes) {

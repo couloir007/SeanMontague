@@ -25,7 +25,6 @@ class TrashHandlerPass implements CompilerPassInterface {
     $config_storage = BootstrapConfigStorageFactory::get();
     // This config ignores overrides, so trash config from settings.php won't be
     // taken into account.
-    /** @var \Drupal\Core\Config\ImmutableConfig $trash_settings */
     $trash_settings = $config_storage->read('trash.settings');
 
     $enabled_entity_types = $trash_settings['enabled_entity_types'] ?? [];

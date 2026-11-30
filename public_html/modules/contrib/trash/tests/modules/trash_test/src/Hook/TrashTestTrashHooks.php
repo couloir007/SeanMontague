@@ -7,6 +7,7 @@ namespace Drupal\trash_test\Hook;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\KeyValueStore\KeyValueFactoryInterface;
+use Drupal\file\FileInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
@@ -18,6 +19,15 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * and the langcodes or timestamps context the hook received.
  */
 class TrashTestTrashHooks {
+
+  /**
+   * The source and target URIs of the recorded hook_file_move() calls.
+   *
+   * Kept in memory, since a rollback would remove database records.
+   *
+   * @var list<array{string|null, string|null}>
+   */
+  public static array $fileMoves = [];
 
   public function __construct(
     #[Autowire(service: 'keyvalue')]
@@ -38,6 +48,7 @@ class TrashTestTrashHooks {
   #[Hook('entity_trash_delete')]
   public function entityTrashDelete(EntityInterface $entity, array $langcodes): void {
     $this->record('entity_trash_delete', $entity, $langcodes);
+    $this->failFor('failing_post_hook', $entity);
   }
 
   /**
@@ -54,6 +65,39 @@ class TrashTestTrashHooks {
   #[Hook('entity_trash_restore')]
   public function entityTrashRestore(EntityInterface $entity, array $deleted_timestamps): void {
     $this->record('entity_trash_restore', $entity, $deleted_timestamps);
+    $this->failFor('failing_post_hook', $entity);
+  }
+
+  /**
+   * Implements hook_entity_presave().
+   *
+   * Fails the save of the entity whose UUID is in the 'failing_save' entry of
+   * the 'trash_test' key-value collection, like a module whose hook throws.
+   */
+  #[Hook('entity_presave')]
+  public function entityPresave(EntityInterface $entity): void {
+    $this->failFor('failing_save', $entity);
+  }
+
+  /**
+   * Implements hook_file_move().
+   *
+   * Appends the URIs to static::$fileMoves when recording is armed.
+   */
+  #[Hook('file_move')]
+  public function fileMove(FileInterface $file, FileInterface $source): void {
+    if ($this->keyValueFactory->get('trash_test')->get('record_trash_hooks')) {
+      static::$fileMoves[] = [$source->getFileUri(), $file->getFileUri()];
+    }
+  }
+
+  /**
+   * Throws an exception for the entity whose UUID is in a key-value entry.
+   */
+  protected function failFor(string $key, EntityInterface $entity): void {
+    if ($entity->uuid() !== NULL && $this->keyValueFactory->get('trash_test')->get($key) === $entity->uuid()) {
+      throw new \RuntimeException("The '$key' entry is set for this entity.");
+    }
   }
 
   /**

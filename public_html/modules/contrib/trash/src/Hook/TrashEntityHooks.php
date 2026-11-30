@@ -8,6 +8,7 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Serialization\Json;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Entity\ContentEntityBase;
+use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -261,7 +262,12 @@ class TrashEntityHooks {
       && $entity_type->hasLinkTemplate('restore')
       && str_contains($entity_type->getLinkTemplate('restore'), '{language}');
 
-    if ($entity->access('restore')) {
+    // The access results are added to the cacheability of the operations:
+    // restoring one's own entities varies per user, so the links must not be
+    // reused for another user with the same permissions.
+    $restore_access = $entity->access('restore', NULL, TRUE);
+    $cacheability?->addCacheableDependency($restore_access);
+    if ($restore_access->isAllowed()) {
       $url = $entity->toUrl('restore', [
         'language' => $this->languageManager->getCurrentLanguage(),
         'attributes' => [
@@ -287,7 +293,9 @@ class TrashEntityHooks {
         ],
       ];
     }
-    if ($entity->access('purge')) {
+    $purge_access = $entity->access('purge', NULL, TRUE);
+    $cacheability?->addCacheableDependency($purge_access);
+    if ($purge_access->isAllowed()) {
       $url = $entity->toUrl('purge', [
         'language' => $this->languageManager->getCurrentLanguage(),
         'attributes' => [
@@ -510,6 +518,32 @@ class TrashEntityHooks {
     $this->trashManager->getHandler($entity->getEntityTypeId())?->postTrashDelete($entity, $langcodes);
     $this->moduleHandler->invokeAll($entity->getEntityTypeId() . '_trash_delete', [$entity, $langcodes]);
     $this->moduleHandler->invokeAll('entity_trash_delete', [$entity, $langcodes]);
+  }
+
+  /**
+   * Implements hook_entity_presave(), hook_entity_insert() and hook_entity_predelete().
+   *
+   * Clears the caches of entities changed by a soft-delete or restore operation
+   * that is rolled back. Besides the trashed or restored entity, this covers
+   * the entities saved by handlers and by core, like the children of a trashed
+   * menu link.
+   */
+  #[Hook('entity_presave')]
+  #[Hook('entity_insert')]
+  #[Hook('entity_predelete')]
+  public function resetCacheOnRollback(EntityInterface $entity): void {
+    // A new entity gets its ID when it's inserted. Outside an operation, the
+    // callback would be attached to the transaction of any entity save.
+    if (!$entity instanceof ContentEntityInterface || $entity->isNew() || !$this->trashManager->isOperationActive()) {
+      return;
+    }
+    $entity_type_id = $entity->getEntityTypeId();
+    $id = $entity->id();
+    $this->trashManager->addOperationCallback(function (bool $committed) use ($entity_type_id, $id): void {
+      if (!$committed) {
+        $this->entityTypeManager->getStorage($entity_type_id)->resetCache([$id]);
+      }
+    });
   }
 
   /**

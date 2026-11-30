@@ -10,8 +10,8 @@
         "drush/drush": "<12.5.1"
     },
     "require-dev": {
-        "amateescu/mago-drupal": "^0.5",
-        "carthage-software/mago": "^1.50",
+        "carthage-software/mago": "^1.58.1",
+        "drupal/mago": "^1.0@alpha",
         "drupal/pathauto": "*",
         "drupal/redirect": "*",
         "drupal/search_api": "*",

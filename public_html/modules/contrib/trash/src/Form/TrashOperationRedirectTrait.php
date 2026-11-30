@@ -9,6 +9,8 @@ use Drupal\Core\Url;
 /**
  * Builds the cancel and fallback URLs of the trash operation forms.
  *
+ * @phpstan-require-implements \Drupal\Core\Entity\EntityFormInterface
+ *
  * @see \Drupal\trash\Plugin\Derivative\TrashLocalTasks::getEntityOperationDefinitions()
  */
 trait TrashOperationRedirectTrait {

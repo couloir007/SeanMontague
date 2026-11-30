@@ -7,6 +7,8 @@ parameters:
     - phpstan-bootstrap.php
   paths:
     - .
+  excludePaths:
+    - tests/phpstan
   ignoreErrors:
     # redirect_delete_by_path() is only deprecated on redirect 8.x-1.x dev, so
     # this is not reported when CI installs the latest release.

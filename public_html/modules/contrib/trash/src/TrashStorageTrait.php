@@ -7,9 +7,7 @@ namespace Drupal\trash;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
-use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Entity\RevisionLogInterface;
-use Drupal\Core\Entity\TranslatableRevisionableInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\TypedData\TranslationStatusInterface;
@@ -87,73 +85,19 @@ trait TrashStorageTrait {
       return;
     }
 
-    $field_name = 'deleted';
-    $revisionable = $this->getEntityType()->isRevisionable();
-    $current_user_id = $this->getCurrentUser()->id();
-    $request_time = $this->getTime()->getRequestTime();
-
-    foreach ($to_trash as $entity) {
-      // Reload the default revision so the deletion revision is always based
-      // on published content, not a pending revision or a stale object. The
-      // reload returns NULL when the entity is not visible in the active
-      // trash context (already trashed, for example by a concurrent request)
-      // or no longer exists, so there is nothing left to soft-delete and it
-      // can be skipped.
-      if (!$entity = $this->loadUnchanged($entity->id())) {
-        continue;
-      }
-
-      // Collect the translations that still need to be marked as deleted.
-      // Translations that are already trashed keep their original deletion
-      // timestamp, so their auto-purge window and the timestamp seen by
-      // restore integrations (path aliases, menu links) are not reset.
-      $trashed_langcodes = [];
-      foreach (array_keys($entity->getTranslationLanguages()) as $langcode) {
-        if (!Trash::entityIsDeleted($entity->getTranslation($langcode))) {
-          $trashed_langcodes[] = $langcode;
+    try {
+      // All entities are soft-deleted in one transaction.
+      $this->getTrashManager()->executeOperation($this->database, function () use ($to_trash): void {
+        foreach ($to_trash as $entity) {
+          $this->doSoftDelete($entity->id());
         }
-      }
-
-      // Nothing left to soft-delete for this entity.
-      if ($trashed_langcodes === []) {
-        continue;
-      }
-
-      // Allow code to run before soft-deleting. The handler can be NULL if no
-      // handler is registered yet for this entity type (e.g. trash was just
-      // enabled for it in the current request, before the container was
-      // rebuilt).
-      $this->getTrashManager()->getHandler($this->entityTypeId)?->preTrashDelete($entity, $trashed_langcodes);
-      $this->invokeTrashHooks('pre_trash_delete', $entity, $trashed_langcodes);
-
-      // Always create a new revision if the entity type is revisionable.
-      if ($revisionable) {
-        assert($entity instanceof RevisionableInterface);
-        $entity->setNewRevision(TRUE);
-
-        if ($entity instanceof RevisionLogInterface) {
-          $entity->setRevisionUserId($current_user_id);
-          $entity->setRevisionCreationTime($request_time);
-          $entity->setRevisionLogMessage(new TranslatableMarkup('Deleted.'));
-        }
-      }
-
-      // Mark all remaining live translations as deleted in a single revision.
-      foreach ($trashed_langcodes as $langcode) {
-        $translation = $entity->getTranslation($langcode);
-        $translation->set($field_name, $request_time);
-
-        if ($revisionable) {
-          assert($translation instanceof TranslatableRevisionableInterface);
-          $translation->setRevisionTranslationAffected(TRUE);
-        }
-      }
-
-      $entity->save();
-
-      // Allow code to run after soft-deleting.
-      $this->getTrashManager()->getHandler($this->entityTypeId)?->postTrashDelete($entity, $trashed_langcodes);
-      $this->invokeTrashHooks('trash_delete', $entity, $trashed_langcodes);
+      });
+    }
+    catch (\Throwable $e) {
+      // Log under the entity type's own channel (e.g. 'node', 'file'), not
+      // 'trash', so failures land with that entity's other logs.
+      Error::logException(\Drupal::logger($this->entityTypeId), $e);
+      throw $e;
     }
   }
 
@@ -170,110 +114,170 @@ trait TrashStorageTrait {
    */
   public function restoreFromTrash(array $entities, array $langcodes = []) {
     try {
-      $transaction = $this->database->startTransaction();
-      // Restore inside the 'ignore' context so both the reload below and the
-      // original that save() loads internally can see the still-trashed rows.
-      $this->getTrashManager()->executeInTrashContext('ignore', function () use ($entities, $langcodes) {
-        $field_name = 'deleted';
-        $revisionable = $this->getEntityType()->isRevisionable();
-        $current_user_id = $this->getCurrentUser()->id();
-        $request_time = $this->getTime()->getRequestTime();
-
-        foreach ($entities as $entity) {
-          // Reload the stored state, so restoring does not depend on the passed
-          // object being fresh. The reload returns NULL when the entity no
-          // longer exists (e.g. it was purged since it was selected for
-          // restore), so there is nothing left to restore.
-          if (!$entity = $this->loadUnchanged($entity->id())) {
-            continue;
+      // All entities are restored in one transaction.
+      $this->getTrashManager()->executeOperation($this->database, function () use ($entities, $langcodes): void {
+        // The 'ignore' context lets the reload in doRestoreFromTrash() and the
+        // original loaded by save() see the still-trashed rows.
+        $this->getTrashManager()->executeInTrashContext('ignore', function () use ($entities, $langcodes): void {
+          foreach ($entities as $entity) {
+            $this->doRestoreFromTrash($entity->id(), $langcodes);
           }
-
-          // Collect the translations that are actually deleted, so a no-op
-          // restore doesn't create an empty revision or fire hooks.
-          $restore_langcodes = $langcodes ?: array_keys($entity->getTranslationLanguages());
-
-          // A partial restore always includes the default translation when
-          // it is deleted. Live translations must never sit on top of a
-          // deleted default translation, because purging that default would
-          // take the live translations with it.
-          $default_langcode = $entity->getUntranslated()->language()->getId();
-          if (!in_array($default_langcode, $restore_langcodes, TRUE) && Trash::entityIsDeleted($entity->getUntranslated())) {
-            $restore_langcodes[] = $default_langcode;
-          }
-          // Record each restored translation's deletion timestamp, keyed by
-          // langcode. Translations can be trashed at different times, so
-          // post-restore integrations need every timestamp to match related
-          // entities that were trashed together with a given translation.
-          $deleted_timestamps = [];
-          foreach ($restore_langcodes as $langcode) {
-            if (!$entity->hasTranslation($langcode)) {
-              continue;
-            }
-            $translation = $entity->getTranslation($langcode);
-            if (!Trash::entityIsDeleted($translation)) {
-              continue;
-            }
-            $deleted_timestamps[$langcode] = $translation->get($field_name)->value;
-          }
-
-          // Nothing to restore for this entity.
-          if ($deleted_timestamps === []) {
-            continue;
-          }
-          $restored_langcodes = array_keys($deleted_timestamps);
-
-          // Allow code to run before restoring from trash.
-          $this->getTrashManager()->getHandler($this->entityTypeId)?->preTrashRestore($entity, $restored_langcodes);
-          $this->invokeTrashHooks('pre_trash_restore', $entity, $restored_langcodes);
-
-          // Always create a new revision if the entity type is revisionable.
-          if ($revisionable) {
-            assert($entity instanceof RevisionableInterface);
-            $entity->setNewRevision(TRUE);
-
-            // Set revision log once (shared across translations).
-            if ($entity instanceof RevisionLogInterface) {
-              $entity->setRevisionUserId($current_user_id);
-              $entity->setRevisionCreationTime($request_time);
-              $entity->setRevisionLogMessage(new TranslatableMarkup('Restored from trash'));
-            }
-          }
-
-          foreach ($restored_langcodes as $langcode) {
-            $translation = $entity->getTranslation($langcode);
-            $translation->set($field_name, NULL);
-
-            if ($revisionable) {
-              assert($translation instanceof TranslatableRevisionableInterface);
-              $translation->setRevisionTranslationAffected(TRUE);
-            }
-          }
-
-          $entity->save();
-
-          // Allow code to run after restoring from trash.
-          $this->getTrashManager()->getHandler($this->entityTypeId)?->postTrashRestore($entity, $deleted_timestamps);
-          $this->invokeTrashHooks('trash_restore', $entity, $deleted_timestamps);
-        }
+        });
       });
     }
     catch (\Throwable $e) {
-      // Catch \Throwable, not just \Exception: an \Error here (e.g. a
-      // TypeError from a handler or a hook implementation) would otherwise
-      // skip the rollback and let the transaction commit on stack unwind.
-      if (isset($transaction)) {
-        $transaction->rollBack();
-        // Each save inside the transaction updated the static and persistent
-        // entity caches, and post-restore handlers may have re-populated them
-        // with the uncommitted restored state. Drop those entries so they are
-        // rebuilt from the rolled-back database state.
-        $this->resetCache(array_map(static fn ($entity) => $entity->id(), $entities));
-      }
       // Log under the entity type's own channel (e.g. 'node', 'file'), not
-      // 'trash', so restore failures land with that entity's other logs.
+      // 'trash', so failures land with that entity's other logs.
       Error::logException(\Drupal::logger($this->entityTypeId), $e);
       throw $e;
     }
+  }
+
+  /**
+   * Soft-deletes an entity.
+   *
+   * @param int|string $id
+   *   The entity ID.
+   */
+  private function doSoftDelete(int|string $id): void {
+    // Reload the default revision so the deletion revision is always based on
+    // published content, not a pending revision or a stale object. The reload
+    // returns NULL when the entity is not visible in the active trash context
+    // (already trashed, for example by a concurrent request) or no longer
+    // exists, so there is nothing left to soft-delete.
+    if (!$entity = $this->loadUnchanged($id)) {
+      return;
+    }
+
+    // Collect the translations that still need to be marked as deleted.
+    // Translations that are already trashed keep their original deletion
+    // timestamp, so their auto-purge window and the timestamp seen by
+    // restore integrations (path aliases, menu links) are not reset.
+    $trashed_langcodes = [];
+    foreach (array_keys($entity->getTranslationLanguages()) as $langcode) {
+      if (!Trash::entityIsDeleted($entity->getTranslation($langcode))) {
+        $trashed_langcodes[] = $langcode;
+      }
+    }
+
+    // Nothing left to soft-delete for this entity.
+    if ($trashed_langcodes === []) {
+      return;
+    }
+
+    // Allow code to run before soft-deleting. The handler can be NULL if
+    // no handler is registered yet for this entity type (e.g. trash was
+    // just enabled for it in the current request, before the container
+    // was rebuilt).
+    $this->getTrashManager()->getHandler($this->entityTypeId)?->preTrashDelete($entity, $trashed_langcodes);
+    $this->invokeTrashHooks('pre_trash_delete', $entity, $trashed_langcodes);
+
+    $this->saveDeletedState($entity, $trashed_langcodes, $this->getTime()->getRequestTime(), new TranslatableMarkup('Deleted.'));
+
+    // Allow code to run after soft-deleting.
+    $this->getTrashManager()->getHandler($this->entityTypeId)?->postTrashDelete($entity, $trashed_langcodes);
+    $this->invokeTrashHooks('trash_delete', $entity, $trashed_langcodes);
+  }
+
+  /**
+   * Restores a soft-deleted entity.
+   *
+   * @param int|string $id
+   *   The entity ID.
+   * @param string[] $langcodes
+   *   The translations to restore, or an empty array for all.
+   */
+  private function doRestoreFromTrash(int|string $id, array $langcodes): void {
+    // Reload the stored state, so restoring does not depend on the passed
+    // object being fresh. The reload returns NULL when the entity no longer
+    // exists (e.g. it was purged since it was selected for restore), so there
+    // is nothing left to restore.
+    if (!$entity = $this->loadUnchanged($id)) {
+      return;
+    }
+
+    // Collect the translations that are actually deleted, so a no-op
+    // restore doesn't create an empty revision or fire hooks.
+    $restore_langcodes = $langcodes ?: array_keys($entity->getTranslationLanguages());
+
+    // A partial restore always includes the default translation when
+    // it is deleted. Live translations must never sit on top of a
+    // deleted default translation, because purging that default would
+    // take the live translations with it.
+    $default_langcode = $entity->getUntranslated()->language()->getId();
+    if (!in_array($default_langcode, $restore_langcodes, TRUE) && Trash::entityIsDeleted($entity->getUntranslated())) {
+      $restore_langcodes[] = $default_langcode;
+    }
+    // Record each restored translation's deletion timestamp, keyed by
+    // langcode. Translations can be trashed at different times, so
+    // post-restore integrations need every timestamp to match related
+    // entities that were trashed together with a given translation.
+    $deleted_timestamps = [];
+    foreach ($restore_langcodes as $langcode) {
+      if (!$entity->hasTranslation($langcode)) {
+        continue;
+      }
+      $translation = $entity->getTranslation($langcode);
+      if (!Trash::entityIsDeleted($translation)) {
+        continue;
+      }
+      $deleted_timestamps[$langcode] = $translation->get('deleted')->value;
+    }
+
+    // Nothing to restore for this entity.
+    if ($deleted_timestamps === []) {
+      return;
+    }
+    $restored_langcodes = array_keys($deleted_timestamps);
+
+    // Allow code to run before restoring from trash.
+    $this->getTrashManager()->getHandler($this->entityTypeId)?->preTrashRestore($entity, $restored_langcodes);
+    $this->invokeTrashHooks('pre_trash_restore', $entity, $restored_langcodes);
+
+    $this->saveDeletedState($entity, $restored_langcodes, NULL, new TranslatableMarkup('Restored from trash'));
+
+    // Allow code to run after restoring from trash.
+    $this->getTrashManager()->getHandler($this->entityTypeId)?->postTrashRestore($entity, $deleted_timestamps);
+    $this->invokeTrashHooks('trash_restore', $entity, $deleted_timestamps);
+  }
+
+  /**
+   * Saves the deletion timestamp of translations, in a single new revision.
+   *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The entity.
+   * @param array<int|string> $langcodes
+   *   The langcodes of the translations.
+   * @param int|null $timestamp
+   *   The deletion timestamp, or NULL to restore the translations.
+   * @param \Drupal\Core\StringTranslation\TranslatableMarkup $log_message
+   *   The revision log message.
+   */
+  private function saveDeletedState(ContentEntityInterface $entity, array $langcodes, ?int $timestamp, TranslatableMarkup $log_message): void {
+    $revisionable = $this->getEntityType()->isRevisionable();
+
+    // Always create a new revision if the entity type is revisionable.
+    if ($revisionable) {
+      $entity->setNewRevision(TRUE);
+
+      // Set the revision log once, it's shared across translations.
+      if ($entity instanceof RevisionLogInterface) {
+        $entity->setRevisionUserId($this->getCurrentUser()->id());
+        $entity->setRevisionCreationTime($this->getTime()->getRequestTime());
+        $entity->setRevisionLogMessage($log_message);
+      }
+    }
+
+    foreach ($langcodes as $langcode) {
+      $translation = $entity->getTranslation($langcode);
+      $translation->set('deleted', $timestamp);
+
+      if ($revisionable) {
+        $translation->setRevisionTranslationAffected(TRUE);
+      }
+    }
+
+    $entity->save();
   }
 
   /**

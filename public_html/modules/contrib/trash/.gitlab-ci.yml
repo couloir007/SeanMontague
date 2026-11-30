@@ -8,7 +8,7 @@ include:
 
 variables:
   OPT_IN_TEST_NEXT_MINOR: 1
-  _CSPELL_WORDS: 'amateescu, Csvg, Cpath, halstead, mago, Unrestorable, trashable'
+  _CSPELL_WORDS: 'Csvg, Cpath, mago, Unrestorable, trashable'
 
 # Test against the oldest core release the module supports, so the default
 # pipeline catches anything that only works on a newer minor. The 'next minor'
@@ -29,8 +29,8 @@ cspell:
 phpcs:
   allow_failure: false
 
-# Mago lint with the Drupal rules from amateescu/mago-drupal. The composer job
-# installs both from require-dev, and mago.toml in the module root holds the
+# Mago lint with the Drupal rules from drupal/mago. The composer job installs
+# both from require-dev, and mago.toml in the module root holds the
 # configuration. The second run writes the GitLab code quality report.
 mago:
   stage: validate
@@ -42,10 +42,6 @@ mago:
   allow_failure: false
   script:
     - cd $CI_PROJECT_DIR && pwd
-    # mago.toml expects the site's vendor directory two levels above the
-    # module, as in a core checkout. Here the checkout is the module, so a
-    # symlink two levels up gives the extension worker the same path.
-    - ln -sfn $CI_PROJECT_DIR/vendor "$(dirname "$(dirname "$CI_PROJECT_DIR")")/vendor"
     - vendor/bin/mago version
     - vendor/bin/mago extension list
     - vendor/bin/mago lint || EXIT_CODE=$?

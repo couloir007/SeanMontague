@@ -77,7 +77,7 @@ class TrashRedirectTest extends TrashKernelTestBase {
 
     $new_redirect = reset($found);
     assert($new_redirect instanceof Redirect);
-    $this->assertEquals('/user', $new_redirect->getRedirectUrl()->toString());
+    $this->assertSame('/user', $new_redirect->getRedirectUrl()->toString());
 
     // Check that restoring the original redirect is not possible.
     $this->expectException(UnrestorableEntityException::class);

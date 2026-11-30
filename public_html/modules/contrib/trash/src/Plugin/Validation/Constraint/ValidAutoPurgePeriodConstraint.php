@@ -9,7 +9,9 @@ use Drupal\Core\Validation\Attribute\Constraint;
 use Symfony\Component\Validator\Constraint as SymfonyConstraint;
 
 /**
- * Checks that the value is a valid auto-purge period when calling strtotime().
+ * Checks that the value is a valid auto-purge period.
+ *
+ * @see \Drupal\trash\AutoPurgePeriod::fromString()
  */
 #[Constraint(
   id: 'ValidAutoPurgePeriod',

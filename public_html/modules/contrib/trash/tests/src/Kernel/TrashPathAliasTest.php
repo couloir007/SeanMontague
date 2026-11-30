@@ -131,8 +131,8 @@ class TrashPathAliasTest extends TrashKernelTestBase {
     $this->assertNull($restored_node->get('deleted')->value);
     $this->assertNull($restored_alias1->get('deleted')->value);
     $this->assertNull($restored_alias2->get('deleted')->value);
-    $this->assertEquals('/first-alias', $restored_alias1->getAlias());
-    $this->assertEquals('/second-alias', $restored_alias2->getAlias());
+    $this->assertSame('/first-alias', $restored_alias1->getAlias());
+    $this->assertSame('/second-alias', $restored_alias2->getAlias());
   }
 
   /**
@@ -167,7 +167,7 @@ class TrashPathAliasTest extends TrashKernelTestBase {
       $this->fail('Expected exception was not thrown.');
     }
     catch (\Exception $e) {
-      $this->assertEquals('Cannot restore path alias: An alias with the path "/test" already exists.', $e->getMessage());
+      $this->assertSame('Cannot restore path alias: An alias with the path "/test" already exists.', $e->getMessage());
     }
 
     // The node should not be restored if the path alias could not be restored.

@@ -42,7 +42,7 @@ class EntityPurgeForm extends ContentEntityConfirmFormBase implements WorkspaceS
       return $this->t('Are you sure you want to permanently delete the @language translation of the @entity-type %label?', [
         '@language' => $entity->language()->getName(),
         '@entity-type' => $this->getEntity()->getEntityType()->getSingularLabel(),
-        '%label' => $this->getEntity()->label(),
+        '%label' => $this->getEntity()->label() ?? $this->getEntity()->id(),
       ]);
     }
     if (count($entity->getTranslationLanguages()) > 1) {

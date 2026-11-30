@@ -10,6 +10,8 @@ use Drupal\file\Entity\File;
 use Drupal\file\FileInterface;
 use Drupal\trash\Exception\UnrestorableEntityException;
 use Drupal\trash\Hook\TrashHandler\FileTrashHandler;
+use Drupal\trash\TrashStorageInterface;
+use Drupal\trash_test\Hook\TrashTestTrashHooks;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
@@ -93,6 +95,104 @@ class TrashFileTest extends TrashKernelTestBase {
     $this->assertEquals($trashed->getFileUri(), $re_trashed->getFileUri());
     $this->assertFileExists($re_trashed->getFileUri());
 
+    // A failed restore moves the file back to the trash. A failed soft-delete
+    // moves it back to its original URI.
+    $trashed_uri = $re_trashed->getFileUri();
+    $fail = function (callable $operation) use ($file): void {
+      \Drupal::keyValue('trash_test')->set('failing_save', $file->uuid());
+      try {
+        $operation();
+        $this->fail('The exception of the save must be rethrown.');
+      }
+      catch (\Exception $e) {
+        $this->assertStringContainsString("The 'failing_save' entry is set", $e->getMessage());
+      }
+      \Drupal::keyValue('trash_test')->delete('failing_save');
+    };
+    $fail(fn () => $this->restoreEntity('file', $file->id()));
+    $this->assertSame($trashed_uri, $this->loadTrashedEntity('file', $file->id())->get('uri')->value);
+    $this->assertStringEqualsFile($trashed_uri, 'REPORT');
+    $this->assertFileDoesNotExist($original_uri);
+
+    $this->restoreEntity('file', $file->id());
+    $fail(fn () => File::load($file->id())->delete());
+    $this->assertSame($original_uri, File::load($file->id())->getFileUri());
+    $this->assertStringEqualsFile($original_uri, 'REPORT');
+    $this->assertDirectoryDoesNotExist('public://documents/.trashed');
+
+    // A failure of the last file of a batch moves back the files before it.
+    $storage = $this->getEntityTypeManager()->getStorage('file');
+    $first = $this->createPublicFile('public://batch/first.txt', 'FIRST');
+    $key_value = \Drupal::keyValue('trash_test');
+    $key_value->set('record_trash_hooks', TRUE);
+    $fail(fn () => $storage->delete([$first, File::load($file->id())]));
+    $this->assertSame([], TrashTestTrashHooks::$fileMoves, 'A rolled back soft-delete is not announced.');
+    $this->assertSame('public://batch/first.txt', File::load($first->id())->getFileUri());
+    $this->assertStringEqualsFile('public://batch/first.txt', 'FIRST');
+    $this->assertStringEqualsFile($original_uri, 'REPORT');
+
+    $storage->delete([$first, File::load($file->id())]);
+    $first_trashed = $this->loadTrashedEntity('file', $first->id());
+    $file_trashed = $this->loadTrashedEntity('file', $file->id());
+    $first_trashed_uri = $first_trashed->get('uri')->value;
+    $this->assertSame([['public://batch/first.txt', $first_trashed_uri], [$original_uri, $trashed_uri]], TrashTestTrashHooks::$fileMoves);
+    TrashTestTrashHooks::$fileMoves = [];
+    assert($storage instanceof TrashStorageInterface);
+    $fail(fn () => $storage->restoreFromTrash([$first_trashed, $file_trashed]));
+    $this->assertSame([], TrashTestTrashHooks::$fileMoves, 'A rolled back restore is not announced.');
+    $this->assertNull(File::load($first->id()));
+    $this->assertStringEqualsFile($first_trashed_uri, 'FIRST');
+    $this->assertStringEqualsFile($trashed_uri, 'REPORT');
+    $this->assertFileDoesNotExist('public://batch/first.txt');
+    // A restore next to an occupied URI announces the URI it was renamed to.
+    file_put_contents('public://batch/first.txt', 'OCCUPIED');
+    $this->restoreEntity('file', $first->id());
+    $this->assertSame([[$first_trashed_uri, 'public://batch/first_0.txt']], TrashTestTrashHooks::$fileMoves);
+    TrashTestTrashHooks::$fileMoves = [];
+
+    // Inside a transaction of the caller, the move is announced once, after the
+    // commit.
+    $transaction = \Drupal::database()->startTransaction();
+    $this->restoreEntity('file', $file->id());
+    $this->assertSame([], TrashTestTrashHooks::$fileMoves);
+    unset($transaction);
+    $this->assertSame([[$trashed_uri, $original_uri]], TrashTestTrashHooks::$fileMoves);
+    TrashTestTrashHooks::$fileMoves = [];
+
+    $transaction = \Drupal::database()->startTransaction();
+    File::load($file->id())->delete();
+    $this->assertSame([], TrashTestTrashHooks::$fileMoves);
+    unset($transaction);
+    $this->assertSame([[$original_uri, $trashed_uri]], TrashTestTrashHooks::$fileMoves);
+    $key_value->delete('record_trash_hooks');
+    $this->restoreEntity('file', $file->id());
+
+    // The root transaction of the caller is rolled back after the soft-delete,
+    // and a file that was renamed in the trash returns to its source as well.
+    $trashed_directory = dirname($trashed_uri);
+    $this->fileSystem->prepareDirectory($trashed_directory, FileSystemInterface::CREATE_DIRECTORY);
+    file_put_contents($trashed_uri, 'OCCUPIED');
+    $transaction = \Drupal::database()->startTransaction();
+    File::load($file->id())->delete();
+    $this->assertFileDoesNotExist($original_uri);
+    $transaction->rollBack();
+    unset($transaction);
+    $this->assertSame($original_uri, File::load($file->id())->getFileUri());
+    $this->assertStringEqualsFile($original_uri, 'REPORT');
+    $this->assertStringEqualsFile($trashed_uri, 'OCCUPIED');
+
+    // A source that is occupied in the meantime isn't overwritten.
+    $this->fileSystem->delete($trashed_uri);
+    $transaction = \Drupal::database()->startTransaction();
+    File::load($file->id())->delete();
+    file_put_contents($original_uri, 'NEW');
+    $transaction->rollBack();
+    unset($transaction);
+    $this->assertStringEqualsFile($original_uri, 'NEW');
+    $this->assertStringEqualsFile($trashed_uri, 'REPORT');
+    $this->fileSystem->delete($original_uri);
+    File::load($file->id())->delete();
+
     // Purge: file and the empty directories are removed.
     $this->purgeEntity('file', $file->id());
     $this->assertFileDoesNotExist($re_trashed->getFileUri());
@@ -110,7 +210,7 @@ class TrashFileTest extends TrashKernelTestBase {
     );
 
     $this->restoreEntity('file', $root_file->id());
-    $this->assertEquals('public://top.txt', File::load($root_file->id())->getFileUri());
+    $this->assertSame('public://top.txt', File::load($root_file->id())->getFileUri());
     $this->assertDirectoryDoesNotExist('public://.trashed');
   }
 
@@ -149,8 +249,8 @@ class TrashFileTest extends TrashKernelTestBase {
     $this->restoreEntity('file', $file->id());
     $logs = $logger->cleanLogs();
     $this->assertCount(1, $logs);
-    $this->assertEquals('warning', $logs[0][0]);
-    $this->assertEquals('Adopted existing file at @original_uri (size matches entity metadata) as the restoration target; the trashed file at @trashed_uri no longer exists, likely from a previously interrupted restoration.', $logs[0][1]);
+    $this->assertSame('warning', $logs[0][0]);
+    $this->assertSame('Adopted existing file at @original_uri (size matches entity metadata) as the restoration target; the trashed file at @trashed_uri no longer exists, likely from a previously interrupted restoration.', $logs[0][1]);
     $this->assertEquals([
       '@original_uri' => 'public://report.txt',
       '@trashed_uri' => $trashed_uri,
@@ -168,8 +268,8 @@ class TrashFileTest extends TrashKernelTestBase {
     File::load($file->id())->delete();
     $logs = $logger->cleanLogs();
     $this->assertCount(1, $logs);
-    $this->assertEquals('warning', $logs[0][0]);
-    $this->assertEquals('Adopted existing file at @target_uri (size matches entity metadata) as the trash target; the source at @source_uri no longer exists, likely from a previously interrupted trash attempt.', $logs[0][1]);
+    $this->assertSame('warning', $logs[0][0]);
+    $this->assertSame('Adopted existing file at @target_uri (size matches entity metadata) as the trash target; the source at @source_uri no longer exists, likely from a previously interrupted trash attempt.', $logs[0][1]);
     $this->assertEquals([
       '@target_uri' => $trashed_uri,
       '@source_uri' => 'public://report.txt',
@@ -181,7 +281,7 @@ class TrashFileTest extends TrashKernelTestBase {
 
     // Put the file back into a live state for the final scenario below.
     $this->restoreEntity('file', $file->id());
-    $this->assertEquals('public://report.txt', File::load($file->id())->getFileUri());
+    $this->assertSame('public://report.txt', File::load($file->id())->getFileUri());
 
     // A look-alike file at the trash target whose size does not match the
     // entity's metadata must not be adopted; the entity keeps its stale URI.
@@ -198,13 +298,13 @@ class TrashFileTest extends TrashKernelTestBase {
     File::load($other_file->id())->delete();
     $logs = $logger->cleanLogs();
     $this->assertCount(1, $logs);
-    $this->assertEquals('error', $logs[0][0]);
-    $this->assertEquals('Could not move @uri to @target on trash: @message', $logs[0][1]);
-    $this->assertEquals('public://other.txt', $logs[0][2]['@uri']);
+    $this->assertSame('error', $logs[0][0]);
+    $this->assertSame('Could not move @uri to @target on trash: @message', $logs[0][1]);
+    $this->assertSame('public://other.txt', $logs[0][2]['@uri']);
     $this->assertEquals($other_trashed_uri, $logs[0][2]['@target']);
     $other_trashed = $this->loadTrashedEntity('file', $other_file->id());
     assert($other_trashed instanceof FileInterface);
-    $this->assertEquals('public://other.txt', $other_trashed->getFileUri());
+    $this->assertSame('public://other.txt', $other_trashed->getFileUri());
 
     // Re-trash the restored file, then remove the trashed file too.
     $restored = $this->loadTrashedEntity('file', $file->id());
@@ -223,7 +323,7 @@ class TrashFileTest extends TrashKernelTestBase {
     }
     $logs = $file_logger->cleanLogs();
     $this->assertCount(1, $logs);
-    $this->assertEquals('error', $logs[0][0]);
+    $this->assertSame('error', $logs[0][0]);
     $this->assertEquals(UnrestorableEntityException::class, $logs[0][2]['%type']);
     $this->assertMatchesRegularExpression("{^File .*? could not be copied because it does not exist\.$}", $logs[0][2]['@message']);
   }

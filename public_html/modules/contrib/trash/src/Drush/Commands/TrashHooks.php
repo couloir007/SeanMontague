@@ -6,7 +6,6 @@ namespace Drupal\trash\Drush\Commands;
 
 use Consolidation\AnnotatedCommand\CommandData;
 use Consolidation\AnnotatedCommand\Hooks\HookManager;
-use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\trash\TrashManagerInterface;
 use Drush\Attributes as CLI;
 use Drush\Commands\AutowireTrait;
@@ -27,7 +26,6 @@ final class TrashHooks extends DrushCommands {
   protected ?string $existingTrashContext = NULL;
 
   public function __construct(
-    protected ModuleHandlerInterface $moduleHandler,
     protected TrashManagerInterface $trashManager,
   ) {
     parent::__construct();
@@ -66,7 +64,7 @@ final class TrashHooks extends DrushCommands {
    */
   #[CLI\Hook(type: HookManager::POST_COMMAND_HOOK, target: 'entity:delete')]
   public function hookPostCommand(?array $result, CommandData $commandData): void {
-    if (!$commandData->input()->getOption('skip-trash')) {
+    if (!$commandData->input()->getOption('skip-trash') || $this->existingTrashContext === NULL) {
       return;
     }
 

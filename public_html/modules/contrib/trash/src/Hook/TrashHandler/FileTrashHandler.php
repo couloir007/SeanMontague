@@ -91,6 +91,7 @@ class FileTrashHandler extends DefaultTrashHandler {
 
     try {
       $moved_uri = $this->fileSystem->move($source_uri, $target_uri, FileExists::Rename);
+      $this->finishMove($entity, $source_uri, $moved_uri);
     }
     catch (FileException $e) {
       // If a previous trash attempt moved the file but was interrupted before
@@ -101,8 +102,7 @@ class FileTrashHandler extends DefaultTrashHandler {
       // that path could silently be claimed as the trashed content. Without
       // this, the retry would silently give up and save the entity with its
       // stale original URI, permanently orphaning the moved file: it would no
-      // longer match the trashed-URI pattern postTrashDelete() and a later
-      // restore look for.
+      // longer match the trashed-URI pattern that a later restore looks for.
       $can_adopt = $e instanceof FileNotExistsException
         && !file_exists($source_uri)
         && file_exists($target_uri)
@@ -117,6 +117,7 @@ class FileTrashHandler extends DefaultTrashHandler {
         return;
       }
       $moved_uri = $target_uri;
+      $this->finishMove($entity, $source_uri, $moved_uri, FALSE);
       $this->loggerFactory->get('trash')->warning('Adopted existing file at @target_uri (size matches entity metadata) as the trash target; the source at @source_uri no longer exists, likely from a previously interrupted trash attempt.', [
         '@target_uri' => $target_uri,
         '@source_uri' => $source_uri,
@@ -124,29 +125,6 @@ class FileTrashHandler extends DefaultTrashHandler {
     }
 
     $entity->setFileUri($moved_uri);
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public function postTrashDelete(EntityInterface $entity, array $langcodes): void {
-    parent::postTrashDelete($entity, $langcodes);
-
-    if (!$entity instanceof FileInterface) {
-      return;
-    }
-
-    $current_uri = $entity->getFileUri();
-    if ($current_uri === NULL) {
-      return;
-    }
-
-    $original_uri = $this->parseOriginalUri($current_uri);
-    if ($original_uri === NULL) {
-      return;
-    }
-
-    $this->notifyMove($entity, $original_uri);
   }
 
   /**
@@ -180,6 +158,7 @@ class FileTrashHandler extends DefaultTrashHandler {
 
     try {
       $restored_uri = $this->fileSystem->move($current_uri, $original_uri, FileExists::Rename);
+      $this->finishMove($entity, $current_uri, $restored_uri);
     }
     catch (FileException $e) {
       // If a previous restoration was interrupted, the trashed file may have
@@ -195,6 +174,7 @@ class FileTrashHandler extends DefaultTrashHandler {
         throw new UnrestorableEntityException($e->getMessage(), previous: $e);
       }
       $restored_uri = $original_uri;
+      $this->finishMove($entity, $current_uri, $restored_uri, FALSE);
       $this->loggerFactory->get('trash')->warning('Adopted existing file at @original_uri (size matches entity metadata) as the restoration target; the trashed file at @trashed_uri no longer exists, likely from a previously interrupted restoration.', [
         '@original_uri' => $original_uri,
         '@trashed_uri' => $current_uri,
@@ -206,26 +186,8 @@ class FileTrashHandler extends DefaultTrashHandler {
   }
 
   /**
-   * {@inheritdoc}
-   */
-  public function postTrashRestore(EntityInterface $entity, array $deleted_timestamps): void {
-    parent::postTrashRestore($entity, $deleted_timestamps);
-
-    if (!$entity instanceof FileInterface) {
-      return;
-    }
-
-    $current_uri = $entity->getFileUri();
-    if ($current_uri === NULL || !$this->shouldRelocate($current_uri)) {
-      return;
-    }
-
-    // HMAC is deterministic from the file ID and original URI.
-    $trashed_uri = $this->buildTrashedUri($entity, $current_uri);
-    $this->notifyMove($entity, $trashed_uri);
-  }
-
-  /**
+   * Implements hook_file_delete().
+   *
    * Cleans up the HMAC subdirectory left behind after a purged trashed file.
    */
   #[Hook('file_delete')]
@@ -298,6 +260,56 @@ class FileTrashHandler extends DefaultTrashHandler {
       : $matches[2];
 
     return $scheme . '://' . $original_target;
+  }
+
+  /**
+   * Announces a move once it's committed, or undoes it after a rollback.
+   *
+   * @param \Drupal\file\FileInterface $file
+   *   The file entity.
+   * @param string $source_uri
+   *   The URI the file was moved from.
+   * @param string $moved_uri
+   *   The URI the file was moved to.
+   * @param bool $undo
+   *   (optional) Whether to move the file back after a rollback. FALSE for a
+   *   file that was moved by an earlier, interrupted operation.
+   */
+  protected function finishMove(FileInterface $file, string $source_uri, string $moved_uri, bool $undo = TRUE): void {
+    $id = $file->id();
+    $this->trashManager->addOperationCallback(function (bool $committed) use ($id, $source_uri, $moved_uri, $undo): void {
+      $storage = $this->entityTypeManager->getStorage('file');
+      $storage->resetCache([$id]);
+      $stored = $this->trashManager->executeInTrashContext('ignore', static fn () => $storage->load($id));
+      // The stored URI decides, not the outcome of the operation: a DDL
+      // statement can commit a move before the operation fails, and the caller
+      // can roll back to a savepoint of its own before it commits.
+      if ($stored instanceof FileInterface && $stored->getFileUri() === $moved_uri) {
+        $this->notifyMove($stored, $source_uri);
+        return;
+      }
+      if ($committed || !$undo) {
+        return;
+      }
+
+      try {
+        $directory = $this->fileSystem->dirname($source_uri);
+        $this->fileSystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY);
+        $this->fileSystem->move($moved_uri, $source_uri, FileExists::Error);
+      }
+      catch (FileException $e) {
+        $this->loggerFactory->get('trash')->error('Could not move @moved back to @source after a rollback: @message', [
+          '@moved' => $moved_uri,
+          '@source' => $source_uri,
+          '@message' => $e->getMessage(),
+        ]);
+        return;
+      }
+
+      if ($this->parseOriginalUri($moved_uri) !== NULL) {
+        $this->removeEmptyTrashedDir($this->fileSystem->dirname($moved_uri));
+      }
+    });
   }
 
   /**

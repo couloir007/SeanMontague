@@ -70,11 +70,7 @@ class BaseConstraint
     public function addErrors(array $errors): void
     {
         if ($errors) {
-            // Append in place: array_merge() copies all errors collected so far, which is quadratic
-            // when a constraint adds the errors of many sub-schemas one by one (e.g. long arrays).
-            foreach ($errors as $error) {
-                $this->errors[] = $error;
-            }
+            $this->errors = array_merge($this->errors, $errors);
             $errorMask = &$this->errorMask;
             array_walk($errors, static function ($error) use (&$errorMask) {
                 if (isset($error['context'])) {

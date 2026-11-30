@@ -147,7 +147,7 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     // Sanity checks that caches work.
     $this->assertNotEmpty($loaded);
     $this->assertSame(1, $storage->getLatestRevisionId($nid));
-    $this->assertEquals(1, $storage->getLatestTranslationAffectedRevisionId($nid, 'en'));
+    $this->assertSame(1, $storage->getLatestTranslationAffectedRevisionId($nid, 'en'));
 
     $loaded->delete();
 
@@ -251,71 +251,71 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $normal_user = $this->createUser();
 
     // The trash context should be 'active' by default.
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // The trash context should stay the same.
     $account_switcher->switchTo($administer_trash_user);
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // The trash context should stay the same.
     $account_switcher->switchTo($access_trash_user);
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // The trash context should stay the same.
     $account_switcher->switchTo($view_deleted_trash_user);
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // The trash context should be switched if the "in_trash" query string is
     // set.
     \Drupal::request()->query->set('in_trash', '1');
     $account_switcher->switchTo($administer_trash_user);
-    static::assertEquals('ignore', $this->getTrashManager()->getTrashContext());
+    static::assertSame('ignore', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
     // The trash context should switch back to the 'active' state.
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     $account_switcher->switchTo($access_trash_user);
-    static::assertEquals('ignore', $this->getTrashManager()->getTrashContext());
+    static::assertSame('ignore', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
     // The trash context should switch back to the 'active' state.
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     $account_switcher->switchTo($view_deleted_trash_user);
-    static::assertEquals('ignore', $this->getTrashManager()->getTrashContext());
+    static::assertSame('ignore', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
     // The trash context should switch back to the 'active' state.
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // The state should still be active as the user does not have the necessary
     // permissions.
     $account_switcher->switchTo($normal_user);
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // Assert that if the trash context is switched to 'ignore' even if it was
     // previously 'inactive' as the "in_trash" query string takes precedence.
     $this->getTrashManager()->setTrashContext('inactive');
     $account_switcher->switchTo($administer_trash_user);
-    static::assertEquals('ignore', $this->getTrashManager()->getTrashContext());
+    static::assertSame('ignore', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
     // The trash context should switch back to the 'active' state.
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
 
     // Assert that the trash context is now 'active' even if it was previously
     // 'inactive'.
     $this->getTrashManager()->setTrashContext('inactive');
     $account_switcher->switchTo($normal_user);
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
     $account_switcher->switchBack();
     // Should now be active.
-    static::assertEquals('active', $this->getTrashManager()->getTrashContext());
+    static::assertSame('active', $this->getTrashManager()->getTrashContext());
   }
 
   /**
@@ -390,7 +390,7 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $this->assertEquals([1, 2, 3], [$default_revision_id, $pending_revision_id, $deleted_revision_id]);
 
     // Verify the correct value in the 'active' context after deletion.
-    $this->assertEquals('active', $this->getTrashManager()->getTrashContext());
+    $this->assertSame('active', $this->getTrashManager()->getTrashContext());
     $this->assertNull($storage->getLatestRevisionId($entity->id()));
 
     // Switch to the 'ignore' context and call getLatestRevisionId().
@@ -437,12 +437,12 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $english->save();
     $swedish = $english->getTranslation('sv');
     $german = $english->getTranslation('de');
-    $this->assertEquals(0, $english->get('deleted')->value);
-    $this->assertEquals(0, $swedish->get('deleted')->value);
-    $this->assertEquals(0, $german->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
-    $this->assertEquals('Test 1 DE', $german->label());
+    $this->assertNull($english->get('deleted')->value);
+    $this->assertNull($swedish->get('deleted')->value);
+    $this->assertNull($german->get('deleted')->value);
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 DE', $german->label());
     $request_time = \Drupal::time()->getRequestTime();
 
     // German deleted. English and Swedish automatically deleted.
@@ -451,9 +451,9 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $this->assertEquals($request_time, $english->get('deleted')->value);
     $this->assertEquals($request_time, $german->get('deleted')->value);
     $this->assertEquals($request_time, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // A whole-entity delete marks every translation, including the default
     // (English), as revision-translation-affected in the single deletion
@@ -465,12 +465,12 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     // All restored.
     Trash::restoreEntity($english);
     [$english, $german, $swedish] = $this->reloadEntityAndTranslations($english->id());
-    $this->assertEquals(0, $english->get('deleted')->value);
-    $this->assertEquals(0, $german->get('deleted')->value);
-    $this->assertEquals(0, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertNull($english->get('deleted')->value);
+    $this->assertNull($german->get('deleted')->value);
+    $this->assertNull($swedish->get('deleted')->value);
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // Swedish deleted. English and German automatically deleted.
     $swedish->delete();
@@ -478,20 +478,20 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $this->assertEquals($request_time, $english->get('deleted')->value);
     $this->assertEquals($request_time, $german->get('deleted')->value);
     $this->assertEquals($request_time, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // All restored.
     Trash::restoreEntity($english);
     [$english, $german, $swedish] = $this->reloadEntityAndTranslations($english->id());
     $english->save();
-    $this->assertEquals(0, $english->get('deleted')->value);
-    $this->assertEquals(0, $german->get('deleted')->value);
-    $this->assertEquals(0, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertNull($english->get('deleted')->value);
+    $this->assertNull($german->get('deleted')->value);
+    $this->assertNull($swedish->get('deleted')->value);
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // Swedish removed. German and English available. Removing a single
     // translation soft-deletes it in exactly one new revision and leaves the
@@ -500,12 +500,12 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $revision_count_before = $this->countAllRevisions('trash_test_entity', $english->id());
     $english->removeTranslation('sv');
     $english->save();
-    $this->assertEquals(0, $english->get('deleted')->value);
-    $this->assertEquals(0, $german->get('deleted')->value);
+    $this->assertNull($english->get('deleted')->value);
+    $this->assertNull($german->get('deleted')->value);
     $this->assertEquals($request_time, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     $this->assertTrue((bool) $swedish->isRevisionTranslationAffected());
     $this->assertFalse((bool) $english->isRevisionTranslationAffected());
@@ -514,22 +514,22 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $this->assertSame($revision_count_before + 1, $this->countAllRevisions('trash_test_entity', $english->id()));
     $this->assertNotSame($live_revision_id, $english->getRevisionId());
     [$prior_en, $prior_de, $prior_sv] = $this->reloadEntityAndTranslations($english->id(), $live_revision_id);
-    $this->assertEquals(0, $prior_en->get('deleted')->value);
-    $this->assertEquals(0, $prior_de->get('deleted')->value);
-    $this->assertEquals(0, $prior_sv->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $prior_en->label());
-    $this->assertEquals('Test 1 DE', $prior_de->label());
-    $this->assertEquals('Test 1 SV', $prior_sv->label());
+    $this->assertNull($prior_en->get('deleted')->value);
+    $this->assertNull($prior_de->get('deleted')->value);
+    $this->assertNull($prior_sv->get('deleted')->value);
+    $this->assertSame('Test 1 EN', $prior_en->label());
+    $this->assertSame('Test 1 DE', $prior_de->label());
+    $this->assertSame('Test 1 SV', $prior_sv->label());
 
     // German and Swedish removed. English available.
     $english->removeTranslation('de');
     $english->save();
-    $this->assertEquals(0, $english->get('deleted')->value);
+    $this->assertNull($english->get('deleted')->value);
     $this->assertEquals($request_time, $german->get('deleted')->value);
     $this->assertEquals($request_time, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // All deleted.
     $english->delete();
@@ -537,9 +537,9 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $this->assertEquals($request_time, $english->get('deleted')->value);
     $this->assertEquals($request_time, $german->get('deleted')->value);
     $this->assertEquals($request_time, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // Removing a translation still works when the original is not loadable in
     // the active context. Core's EntityStorageBase::doPreSave() sets the
@@ -563,12 +563,12 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     // English restored. German and Swedish deleted.
     Trash::restoreEntity($english, ['en']);
     [$english, $german, $swedish] = $this->reloadEntityAndTranslations($english->id());
-    $this->assertEquals(0, $english->get('deleted')->value);
+    $this->assertNull($english->get('deleted')->value);
     $this->assertEquals($request_time, $german->get('deleted')->value);
     $this->assertEquals($request_time, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
-    $this->assertEquals('Test 1 SV', $swedish->label());
+    $this->assertSame('Test 1 EN', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
+    $this->assertSame('Test 1 SV', $swedish->label());
 
     // Removing a translation while editing another in the same save keeps the
     // edit and soft-deletes the removed translation.
@@ -578,11 +578,11 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $english->getUntranslated()->set('label', 'Test 1 EN changed');
     $english->save();
     [$english, $german, $swedish] = $this->reloadEntityAndTranslations($english->id());
-    $this->assertEquals(0, $english->get('deleted')->value);
+    $this->assertNull($english->get('deleted')->value);
     $this->assertEquals($request_time, $german->get('deleted')->value);
-    $this->assertEquals(0, $swedish->get('deleted')->value);
-    $this->assertEquals('Test 1 EN changed', $english->label());
-    $this->assertEquals('Test 1 DE', $german->label());
+    $this->assertNull($swedish->get('deleted')->value);
+    $this->assertSame('Test 1 EN changed', $english->label());
+    $this->assertSame('Test 1 DE', $german->label());
   }
 
   /**
@@ -621,7 +621,7 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     // The pending revision still exists with its own content.
     $pending = $this->forceLoadEntity($storage, $id, revision_id: $pending_revision_id);
     $this->assertNotNull($pending);
-    $this->assertEquals('DE pending', $pending->getTranslation('de')->label());
+    $this->assertSame('DE pending', $pending->getTranslation('de')->label());
   }
 
   /**
@@ -793,7 +793,7 @@ class TrashIntegrationTest extends TrashKernelTestBase {
     $this->assertInstanceOf(TrashTestEntityStorageInterface::class, $storage);
 
     // Verify custom methods from the entity-type-specific interface work.
-    $this->assertEquals('custom_test_value_from_storage', $storage->getCustomTestValue());
+    $this->assertSame('custom_test_value_from_storage', $storage->getCustomTestValue());
 
     // Verify the storage implements all interfaces of the expected class.
     foreach (class_implements($storage_class) as $interface) {

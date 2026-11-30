@@ -15,6 +15,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\TypedData\TranslatableInterface;
 use Drupal\trash\Trash;
 use Drupal\trash\TrashManagerInterface;
+use Drupal\user\EntityOwnerInterface;
 use Drupal\workspaces\WorkspaceInformationInterface;
 use Drupal\workspaces\WorkspaceManagerInterface;
 
@@ -124,22 +125,38 @@ class TrashEntityAccess {
     }
 
     if ($operation === 'restore') {
-      $permission = "restore {$entity->getEntityTypeId()} entities";
-      if (!$account->hasPermission($permission)) {
-        if (!$is_translation) {
-          return $access->andIf(
-            AccessResult::forbidden("The '$permission' permission is required.")
-          );
-        }
+      $entity_type_id = $entity->getEntityTypeId();
+      $permission = "restore {$entity_type_id} entities";
+      $translation_permission = "restore {$entity_type_id} translations";
 
-        $permission = "restore {$entity->getEntityTypeId()} translations";
-        if (!$account->hasPermission($permission)) {
-          return $access->andIf(
-            AccessResult::forbidden(
-              "The '$permission' permission is required."
-            )
-          );
-        }
+      // The unrestricted permissions are checked first: an account that has
+      // one needs no owner check, so its result varies only by permissions.
+      $can_restore = $account->hasPermission($permission)
+        || ($is_translation && $account->hasPermission($translation_permission));
+
+      // Owners can restore their own entities, for any entity type that has an
+      // owner. Only this check varies per user. The 'user' context is added
+      // before the anonymous check, so a result for an anonymous user is not
+      // reused for an authenticated user with the same permissions.
+      // A translation is checked against its own owner, as core's "own"
+      // permissions do: the owner field is translatable on nodes and media.
+      // When the original language is deleted too, its own restore access is
+      // checked below, so its owner has to match as well.
+      $can_restore_own = !$can_restore
+        && $entity instanceof EntityOwnerInterface
+        && $account->hasPermission("restore own {$entity_type_id} entities");
+      if ($can_restore_own) {
+        $access->addCacheContexts(['user']);
+        $can_restore = $account->isAuthenticated()
+          && (string) $entity->getOwnerId() === (string) $account->id();
+      }
+
+      if (!$can_restore) {
+        $required = $is_translation ? $translation_permission : $permission;
+        $reason = $can_restore_own
+          ? sprintf("Only the owner can restore this %s without the '%s' permission.", $is_translation ? 'translation' : 'entity', $required)
+          : "The '$required' permission is required.";
+        return $access->andIf(AccessResult::forbidden($reason));
       }
 
       if (!$is_translation) {
@@ -199,15 +216,10 @@ class TrashEntityAccess {
         }
       }
 
-      if ($is_translation) {
-
-        if (!$this->moduleHandler->moduleExists('content_translation')) {
-          return $access;
-        }
-
-        return $access->andIf($this->getTranslationAccess($entity, 'delete', $account));
-      }
-
+      // Unlike restore, purging a translation doesn't need Content
+      // Translation's access. The translation is already hidden, so purging
+      // it doesn't change any visible content, and the purge permissions are
+      // the ones that decide who can erase trashed content for good.
       return $access;
     }
 
@@ -219,7 +231,7 @@ class TrashEntityAccess {
   }
 
   /**
-   * Checks content-translation update/delete access for the given account.
+   * Checks Content Translation access to an operation for the given account.
    *
    * Copies ContentTranslationHandler::getTranslationAccess() but checks the
    * passed $account. Core's method checks the current user instead, which

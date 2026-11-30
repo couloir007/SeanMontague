@@ -13,6 +13,7 @@ use Drupal\system\Entity\Menu;
 use Drupal\trash\Handler\DefaultTrashHandler;
 use Drupal\trash\Hook\TrashHandler\MenuLinkContentTrashHandler;
 use Drupal\trash\Menu\TrashMenuLinkManager;
+use Drupal\trash\Trash;
 use Drupal\trash\TrashStorageInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -241,10 +242,10 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $restored_link = MenuLinkContent::load($link_id);
     $this->assertNotEmpty($restored_link);
     $this->assertEmpty($restored_link->get('deleted')->value);
-    $this->assertEquals('Test Link', $restored_link->getTitle());
-    $this->assertEquals('internal:/user/login', $restored_link->get('link')->getValue()[0]['uri']);
-    $this->assertEquals('test-menu', $restored_link->getMenuName());
-    $this->assertEquals(5, $restored_link->getWeight());
+    $this->assertSame('Test Link', $restored_link->getTitle());
+    $this->assertSame('internal:/user/login', $restored_link->get('link')->getValue()[0]['uri']);
+    $this->assertSame('test-menu', $restored_link->getMenuName());
+    $this->assertSame(5, $restored_link->getWeight());
     $this->assertTrue($restored_link->isExpanded());
     $this->assertTrue($restored_link->isEnabled());
     $this->assertArrayHasKey($plugin_id, $this->loadMenuTree('test-menu'));
@@ -297,8 +298,8 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $this->assertArrayNotHasKey($link1b->getPluginId(), $this->loadMenuTree('other-menu'));
 
     // The menu block render cache should not be poisoned with max-age=0.
-    $this->assertNotEquals(0, $this->buildMenu('test-menu')['#cache']['max-age']);
-    $this->assertNotEquals(0, $this->buildMenu('other-menu')['#cache']['max-age']);
+    $this->assertNotSame(0, $this->buildMenu('test-menu')['#cache']['max-age']);
+    $this->assertNotSame(0, $this->buildMenu('other-menu')['#cache']['max-age']);
 
     // Restore only node1.
     $node_storage->restoreFromTrash([$node1]);
@@ -310,11 +311,11 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $this->assertNotEmpty($restored_link1b);
     $this->assertNull($restored_link1a->get('deleted')->value);
     $this->assertNull($restored_link1b->get('deleted')->value);
-    $this->assertEquals('Link 1a', $restored_link1a->getTitle());
-    $this->assertEquals(5, $restored_link1a->getWeight());
+    $this->assertSame('Link 1a', $restored_link1a->getTitle());
+    $this->assertSame(5, $restored_link1a->getWeight());
     $this->assertTrue($restored_link1a->isExpanded());
-    $this->assertEquals('test-menu', $restored_link1a->getMenuName());
-    $this->assertEquals('other-menu', $restored_link1b->getMenuName());
+    $this->assertSame('test-menu', $restored_link1a->getMenuName());
+    $this->assertSame('other-menu', $restored_link1b->getMenuName());
 
     // Both links should be back in the menu tree.
     $this->assertArrayHasKey($restored_link1a->getPluginId(), $this->loadMenuTree('test-menu'));
@@ -347,7 +348,7 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
 
     // Without the integration, the orphaned menu link poisons the render cache
     // with max-age=0 because the access check cannot load the trashed node.
-    $this->assertEquals(0, $this->buildMenu('test-menu')['#cache']['max-age']);
+    $this->assertSame(0, $this->buildMenu('test-menu')['#cache']['max-age']);
   }
 
   /**
@@ -418,9 +419,9 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $parent->delete();
 
     $restored_child2 = MenuLinkContent::load($restored_child2->id());
-    $this->assertEquals('', $restored_child2->getParentId());
+    $this->assertSame('', $restored_child2->getParentId());
     $grandchild1 = MenuLinkContent::load($grandchild1->id());
-    $this->assertEquals('', $grandchild1->getParentId());
+    $this->assertSame('', $grandchild1->getParentId());
 
     $tree = $this->loadMenuTree('test-menu');
     $this->assertArrayNotHasKey($parent->getPluginId(), $tree);
@@ -432,13 +433,49 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $this->restoreEntity('menu_link_content', $parent->id());
     $restored_parent = MenuLinkContent::load($parent->id());
     $this->assertNotEmpty($restored_parent);
-    $this->assertEquals('', $restored_parent->getParentId());
+    $this->assertSame('', $restored_parent->getParentId());
 
     $tree = $this->loadMenuTree('test-menu');
     $this->assertArrayHasKey($restored_parent->getPluginId(), $tree);
     $this->assertEmpty($tree[$restored_parent->getPluginId()]->subtree);
     $this->assertArrayHasKey($restored_child2->getPluginId(), $tree);
     $this->assertArrayHasKey($grandchild1->getPluginId(), $tree);
+
+    // A refused save of a child rolls back everything: the soft-delete of the
+    // parent, the moves of the children saved before, and the tree writes.
+    $top = $this->createMenuLink('Top');
+    $middle = $this->createMenuLink('Middle', 'internal:/', $top->uuid());
+    $first = $this->createMenuLink('First', 'internal:/', $middle->uuid());
+    $second = $this->createMenuLink('Second', 'internal:/', $middle->uuid());
+    $storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
+    $links = [$middle, $first, $second];
+    $latest_ids = static fn (): array => array_map(static fn ($link): int => (int) $storage->getLatestRevisionId($link->id()), $links);
+    $latest = static fn (): array => \Drupal::service('trash.manager')->executeInTrashContext('ignore', $latest_ids);
+    $revisions = $latest();
+    $tree_rows = $this->container->get('database')->select('menu_tree', 't')->fields('t')->orderBy('t.id')->execute()->fetchAll();
+    \Drupal::keyValue('trash_test')->set('failing_save', $second->uuid());
+    // The second run has a transaction of the caller around the soft-delete,
+    // which catches the exception and commits.
+    foreach ([FALSE, TRUE] as $outer) {
+      $transaction = $outer ? $this->container->get('database')->startTransaction() : NULL;
+      try {
+        MenuLinkContent::load($middle->id())->delete();
+        $this->fail('The soft-delete throws the exception of the save of a child.');
+      }
+      catch (\Exception $e) {
+        $this->assertStringContainsString("The 'failing_save' entry is set", $e->getMessage());
+      }
+      $this->assertSame($revisions, $latest(), 'A failed soft-delete leaves the revisions as they were.');
+      $this->assertEquals($tree_rows, $this->container->get('database')->select('menu_tree', 't')->fields('t')->orderBy('t.id')->execute()->fetchAll(), 'A failed soft-delete leaves the menu tree as it was.');
+      // The rollback clears the static caches of the entities and of the tree.
+      $this->assertFalse(Trash::entityIsDeleted(MenuLinkContent::load($middle->id())));
+      $this->assertSame($middle->getPluginId(), MenuLinkContent::load($first->id())->getParentId());
+      $this->assertSame($middle->getPluginId(), \Drupal::service('plugin.manager.menu.link')->getDefinition($first->getPluginId())['parent']);
+      $tree = $this->loadMenuTree('test-menu');
+      $this->assertCount(2, $tree[$top->getPluginId()]->subtree[$middle->getPluginId()]->subtree);
+      unset($transaction);
+    }
+    \Drupal::keyValue('trash_test')->delete('failing_save');
   }
 
   /**
@@ -624,6 +661,7 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $link->save();
     $link_id = $link->id();
     $plugin_id = $link->getPluginId();
+    $child = $this->createMenuLink('Child', 'internal:/', $link->uuid());
     $this->assertSame(1, $this->countMenuTreeRows($plugin_id));
 
     // Trash only the 'de' translation.
@@ -638,7 +676,10 @@ class TrashMenuLinkTest extends TrashKernelTestBase {
     $this->assertSame(1, $this->countMenuTreeRows($plugin_id));
     $this->assertArrayHasKey($plugin_id, $manager->getDefinitions(), 'A link with a live translation left stays in discovery.');
     $this->assertArrayHasKey($plugin_id, $this->loadMenuTree('test-menu'));
-    $this->assertNotEquals(0, $this->buildMenu('test-menu')['#cache']['max-age']);
+    $this->assertNotSame(0, $this->buildMenu('test-menu')['#cache']['max-age']);
+    // The soft-delete of one translation leaves the hierarchy as it is.
+    $this->assertSame($plugin_id, MenuLinkContent::load($child->id())->getParentId());
+    $this->assertArrayHasKey($child->getPluginId(), $this->loadMenuTree('test-menu')[$plugin_id]->subtree);
   }
 
 }

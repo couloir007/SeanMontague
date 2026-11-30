@@ -58,6 +58,22 @@ class MenuLinkContentTrashHandler extends DefaultTrashHandler implements EventSu
   /**
    * {@inheritdoc}
    */
+  public function preTrashDelete(EntityInterface $entity, array $langcodes): void {
+    parent::preTrashDelete($entity, $langcodes);
+    $this->resetDefinitionsOnRollback();
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function preTrashRestore(EntityInterface $entity, array $langcodes): void {
+    $this->resetDefinitionsOnRollback();
+    parent::preTrashRestore($entity, $langcodes);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function postTrashDelete(EntityInterface $entity, array $langcodes): void {
     parent::postTrashDelete($entity, $langcodes);
 
@@ -102,6 +118,19 @@ class MenuLinkContentTrashHandler extends DefaultTrashHandler implements EventSu
           }
         }
       });
+    });
+  }
+
+  /**
+   * Resets the static cache of the menu tree if the operation is rolled back.
+   */
+  protected function resetDefinitionsOnRollback(): void {
+    $this->trashManager->addOperationCallback(static function (bool $committed): void {
+      if (!$committed) {
+        // The menu link manager can't be injected, see onPostPublish().
+        // @phpstan-ignore globalDrupalDependencyInjection.useDependencyInjection
+        \Drupal::service('plugin.manager.menu.link')->resetDefinitions();
+      }
     });
   }
 

@@ -173,7 +173,7 @@ class TrashIgnoreSubscriber implements EventSubscriberInterface {
     // UI-only delete protection (i.e. a content type can not be deleted if
     // there are existing nodes of that type.) Trash needs to allow this
     // protection to work even when there are trashed entities of that type.
-    if ($entity_form = $this->routeMatch->getRouteObject()->getDefault('_entity_form')) {
+    if ($entity_form = $this->routeMatch->getRouteObject()?->getDefault('_entity_form')) {
       // If no operation is provided, use 'default'.
       $entity_form .= '.default';
       [$entity_type_id, $operation] = explode('.', $entity_form);
@@ -208,6 +208,20 @@ class TrashIgnoreSubscriber implements EventSubscriberInterface {
   public function ignoreTrashContext(): void {
     $this->previousTrashContext = $this->trashManager->getTrashContext();
     $this->trashManager->setTrashContext('ignore');
+  }
+
+  /**
+   * Sets the trash context to 'ignore' for a workspace publish.
+   *
+   * @param \Drupal\workspaces\Event\WorkspacePrePublishEvent $event
+   *   The event.
+   */
+  public function onWorkspacePrePublish(WorkspacePrePublishEvent $event): void {
+    // Core doesn't dispatch the post-publish event for a stopped publish, so
+    // nothing would restore the context.
+    if (!$event->isPublishingStopped()) {
+      $this->ignoreTrashContext();
+    }
   }
 
   /**
@@ -268,7 +282,7 @@ class TrashIgnoreSubscriber implements EventSubscriberInterface {
     $events[KernelEvents::EXCEPTION][] = ['onException'];
 
     if (class_exists(WorkspacePublishEvent::class)) {
-      $events[WorkspacePrePublishEvent::class][] = ['ignoreTrashContext'];
+      $events[WorkspacePrePublishEvent::class][] = ['onWorkspacePrePublish'];
       $events[WorkspacePostPublishEvent::class][] = ['restoreTrashContext'];
     }
     if (class_exists(PreImportEvent::class)) {

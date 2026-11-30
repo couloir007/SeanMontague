@@ -207,7 +207,7 @@ class TrashStorageTraitTest extends TrashKernelTestBase {
   }
 
   /**
-   * A failed restore rolls back the transaction and resets entity caches.
+   * A failed restore or delete rolls back its transaction and resets caches.
    */
   public function testRestoreRollbackResetsCaches(): void {
     $storage = $this->getEntityTypeManager()->getStorage('trash_test_entity');
@@ -228,9 +228,17 @@ class TrashStorageTraitTest extends TrashKernelTestBase {
       public \Throwable $failure;
 
       /**
+       * The ID of the only entity whose restore fails, or NULL for all.
+       */
+      public int|string|null $failingId = NULL;
+
+      /**
        * {@inheritdoc}
        */
       public function postTrashRestore(EntityInterface $entity, array $deleted_timestamps): void {
+        if ($this->failingId !== NULL && $entity->id() != $this->failingId) {
+          return;
+        }
         // Put the uncommitted restored state into the entity caches.
         $this->entityTypeManager->getStorage($entity->getEntityTypeId())->load($entity->id());
         throw $this->failure;
@@ -276,6 +284,88 @@ class TrashStorageTraitTest extends TrashKernelTestBase {
     $this->assertNull($storage->load($id));
     $reloaded = $this->loadTrashedEntity('trash_test_entity', $id);
     $this->assertTrue(Trash::entityIsDeleted($reloaded));
+
+    // All entities of a delete share one transaction. A handler that fails for
+    // the second entity rolls back the first one too, and the
+    // callbacks of both run in reverse order.
+    $entities = [];
+    foreach (['First', 'Second', 'Third'] as $label) {
+      $entity = TrashTestEntity::create(['label' => $label]);
+      $entity->save();
+      $entities[$label] = $entity;
+    }
+    $delete_handler = new class() extends DefaultTrashHandler {
+
+      /**
+       * The ID of the entity whose soft-delete fails after its save.
+       */
+      public int|string $failingId;
+
+      /**
+       * The callbacks that ran, as "name:entity ID".
+       *
+       * @var list<string>
+       */
+      public array $log = [];
+
+      /**
+       * {@inheritdoc}
+       */
+      public function postTrashDelete(EntityInterface $entity, array $langcodes): void {
+        $this->trashManager->addOperationCallback(function (bool $committed) use ($entity): void {
+          $this->log[] = ($committed ? 'commit:' : 'rollback:') . $entity->id();
+        });
+        if ($entity->id() == $this->failingId) {
+          // Put the uncommitted trashed state into the entity caches.
+          $this->trashManager->executeInTrashContext('ignore', fn () => $this->entityTypeManager->getStorage($entity->getEntityTypeId())->load($entity->id()));
+          throw new \Error('Delete failed after save.');
+        }
+      }
+
+    };
+    $delete_handler->failingId = $entities['Second']->id();
+    $delete_handler->setEntityTypeId('trash_test_entity')
+      ->setEntityTypeManager($this->getEntityTypeManager())
+      ->setTrashManager($this->getTrashManager());
+    $this->getTrashManager()->addHandler($delete_handler, 'trash_test_entity');
+    try {
+      $storage->delete($entities);
+      $this->fail('The handler error must be rethrown.');
+    }
+    catch (\Error $e) {
+      $this->assertSame('Delete failed after save.', $e->getMessage());
+    }
+    $this->assertFalse(\Drupal::database()->inTransaction());
+    foreach (['First', 'Second', 'Third'] as $label) {
+      $id = (string) $entities[$label]->id();
+      $this->assertFalse(Trash::entityIsDeleted($storage->load($id)));
+      $this->assertFalse(Trash::entityIsDeleted($this->forceLoadEntity($storage, $id)));
+    }
+    $this->assertSame(['rollback:' . $entities['Second']->id(), 'rollback:' . $entities['First']->id()], $delete_handler->log);
+
+    // A soft-delete that succeeds runs the callbacks in order. A restore that
+    // fails for Second leaves all three in the trash.
+    $delete_handler->failingId = 0;
+    $delete_handler->log = [];
+    $storage->delete($entities);
+    $this->assertSame(array_values(array_map(static fn (EntityInterface $entity): string => 'commit:' . $entity->id(), $entities)), $delete_handler->log);
+    $handler->failure = new \Error('Restore failed after save.');
+    $handler->failingId = $entities['Second']->id();
+    $this->getTrashManager()->addHandler($handler, 'trash_test_entity');
+    $trashed = array_map(fn (TrashTestEntity $entity): EntityInterface => $this->loadTrashedEntity('trash_test_entity', $entity->id()), $entities);
+    try {
+      $storage->restoreFromTrash($trashed);
+      $this->fail('The handler error must be rethrown.');
+    }
+    catch (\Error $e) {
+      $this->assertSame('Restore failed after save.', $e->getMessage());
+    }
+    $this->assertFalse(\Drupal::database()->inTransaction());
+    foreach (['First', 'Second', 'Third'] as $label) {
+      $id = (string) $entities[$label]->id();
+      $this->assertNull($storage->load($id));
+      $this->assertTrue(Trash::entityIsDeleted($this->forceLoadEntity($storage, $id)));
+    }
   }
 
 }

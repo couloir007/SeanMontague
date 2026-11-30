@@ -6,6 +6,7 @@ namespace Drupal\trash;
 
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\DependencyInjection\ServiceProviderBase;
+use Drupal\node\NodeAccessRebuild;
 use Drupal\node\NodeBulkUpdate;
 use Drupal\trash\Cache\TrashEntityCacheBackend;
 use Drupal\trash\EventSubscriber\TrashIgnoreSubscriber;
@@ -31,7 +32,13 @@ class TrashServiceProvider extends ServiceProviderBase {
     // the new code. Hashing here rather than per request keeps it out of the
     // runtime path: the value is compiled into the container.
     // @see \Drupal\trash\TrashEntityTypeManager::generateStorageClass()
-    $container->setParameter('trash.storage_class_hash', substr(hash_file('xxh128', __DIR__ . '/../templates/TrashStorage.php.twig'), 0, 8));
+    // An unreadable template gives an empty hash instead of an exception, so
+    // the container still builds and drush keeps working.
+    // TrashEntityTypeManager::generateStorageClass() throws when it can't read
+    // the template, so trash-enabled storages fail instead of deleting
+    // entities permanently.
+    $hash = hash_file('xxh128', __DIR__ . '/../templates/TrashStorage.php.twig');
+    $container->setParameter('trash.storage_class_hash', $hash === FALSE ? '' : substr($hash, 0, 8));
   }
 
   /**
@@ -73,6 +80,17 @@ class TrashServiceProvider extends ServiceProviderBase {
         ->setDecoratedService(NodeBulkUpdate::class)
         ->setAutowired(TRUE)
         ->addArgument(new Reference('trash.node.bulk_update.inner'));
+    }
+
+    // The node access rebuild service only exists from Drupal 11.4 onward.
+    if ($container->hasDefinition(NodeAccessRebuild::class)) {
+      $container->getDefinition(NodeAccessRebuild::class)
+        ->setClass(TrashNodeAccessRebuild::class)
+        ->addMethodCall('setTrashManager', [new Reference('trash.manager')]);
+      // The rebuild batch refers to its callbacks by static::class, which the
+      // callable resolver looks up as a service.
+      $container->setAlias(TrashNodeAccessRebuild::class, NodeAccessRebuild::class)
+        ->setPublic(TRUE);
     }
 
     if ($container->hasDefinition('wse_menu.tree_storage')) {

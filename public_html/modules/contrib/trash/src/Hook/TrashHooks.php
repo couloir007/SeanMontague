@@ -22,8 +22,10 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
 use Drupal\trash\Form\TrashSettingsForm;
 use Drupal\trash\Handler\TrashHandlerInterface;
+use Drupal\trash\AutoPurgePeriod;
 use Drupal\trash\TrashEntityPurger;
 use Drupal\trash\TrashManagerInterface;
+use Drupal\user\EntityOwnerInterface;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -113,12 +115,28 @@ class TrashHooks {
       ])->toString(),
     ];
 
-    // Use different messages based on the user's access level.
-    if ($this->currentUser->hasPermission('restore ' . $entity_type->id() . ' entities')) {
+    // Use different messages based on the user's access level. Owners who can
+    // restore their own entities get the full message on the single delete
+    // form. The multiple delete forms keep the shorter one, since their
+    // selection can include entities owned by other users.
+    $can_restore = $this->currentUser->hasPermission('restore ' . $entity_type->id() . ' entities');
+    if (!$can_restore
+      && $entity instanceof EntityOwnerInterface
+      && $this->currentUser->hasPermission('restore own ' . $entity_type->id() . ' entities')
+    ) {
+      // The message depends on the owner, so it varies per user.
+      $form['#cache']['contexts'][] = 'user';
+      $can_restore = $this->currentUser->isAuthenticated()
+        && (string) $entity->getOwnerId() === (string) $this->currentUser->id();
+    }
+    if ($can_restore) {
       $trash_settings = $this->configFactory->get('trash.settings');
-      if ($trash_settings->get('auto_purge.enabled')) {
-        $timestamp = strtotime(sprintf('+%s', $trash_settings->get('auto_purge.after')));
-        $params['@time_period'] = $this->dateFormatter->formatDiff($this->time->getCurrentTime(), $timestamp);
+      // TrashEntityPurger doesn't purge anything when the period can't be
+      // parsed, so the message without a time period applies then.
+      $period = $trash_settings->get('auto_purge.enabled') ? AutoPurgePeriod::fromString((string) $trash_settings->get('auto_purge.after')) : NULL;
+      if ($period !== NULL) {
+        $now = $this->time->getCurrentTime();
+        $params['@time_period'] = $this->dateFormatter->formatDiff($now, $period->end($now));
 
         $entity_delete_label = $this->t('Deleting this @label will move it to the <a href=":link">trash</a>. You can restore it from the trash for a limited period of time (@time_period) if necessary.', $params);
         $entity_multiple_delete_label = $this->t('Deleting these @label will move them to the <a href=":link">trash</a>. You can restore them from the trash for a limited period of time (@time_period) if necessary.', $params);

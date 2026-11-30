@@ -49,28 +49,16 @@ class ContentTranslationNodeAccessTest extends MultilingualNodeAccessTest {
    */
   public static function providerTestEntityAccess(): iterable {
     // Verify all operations on untranslated nodes are unaffected by enabling
-    // Content Moderation.
+    // Content Translation.
     yield from NodeAccessTest::providerTestEntityAccess();
 
     // Verify almost all multilingual operations are also unaffected.
     foreach (parent::providerTestEntityAccess() as $description => $parameters) {
-      // We should no longer be able to purge translations without the
-      // relevant translation permissions required by Content Moderation.
-      // Insert new tests which include the correct permissions and modify the
-      // existing tests to not expect access.
+      // Restoring a translation also requires Content Translation's update
+      // access. Purging one only needs the trash permissions. Insert new tests
+      // which include the translation permissions, and modify the existing
+      // tests to not expect restore access.
       switch ($description) {
-        case 'Deleted node translation with "purge node entities"':
-        case 'Deleted node translation with "purge node translations"':
-          // Add the required permissions to a new test.
-          $new_parameters = $parameters;
-          $new_parameters['permissions'][] = 'translate article node';
-          $new_parameters['permissions'][] = 'delete content translations';
-          yield $description . ', and Content Translation permissions' => $new_parameters;
-
-          // Modify the old test to pass.
-          $parameters['actions'][4][1]['purge'] = FALSE;
-          break;
-
         case 'Deleted node translation with "restore node entities"':
         case 'Deleted node translation with "restore node translations"':
           // Add the required permissions to a new test.
@@ -88,26 +76,20 @@ class ContentTranslationNodeAccessTest extends MultilingualNodeAccessTest {
           $new_parameters = $parameters;
           $new_parameters['permissions'][] = 'translate article node';
           $new_parameters['permissions'][] = 'update content translations';
-          $new_parameters['permissions'][] = 'delete content translations';
-          yield $description . ' and "translate article node" and "update/delete content translations"' => $new_parameters;
+          yield $description . ' and "translate article node" and "update content translations"' => $new_parameters;
 
           $parameters['actions'][6][1]['restore'] = FALSE;
-          $parameters['actions'][6][1]['purge'] = FALSE;
           $parameters['actions'][8][1]['restore'] = FALSE;
-          $parameters['actions'][8][1]['purge'] = FALSE;
           break;
 
         case 'Non-deleted node where multiple translations were deleted simultaneously':
           $new_parameters = $parameters;
           $new_parameters['permissions'][] = 'translate article node';
           $new_parameters['permissions'][] = 'update content translations';
-          $new_parameters['permissions'][] = 'delete content translations';
-          yield $description . ' and "translate article node" and "update/delete content translations"' => $new_parameters;
+          yield $description . ' and "translate article node" and "update content translations"' => $new_parameters;
 
           $parameters['actions'][4][1]['restore'] = FALSE;
-          $parameters['actions'][4][1]['purge'] = FALSE;
           $parameters['actions'][6][1]['restore'] = FALSE;
-          $parameters['actions'][6][1]['purge'] = FALSE;
           break;
       }
 

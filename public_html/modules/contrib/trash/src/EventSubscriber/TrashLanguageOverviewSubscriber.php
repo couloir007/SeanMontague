@@ -61,14 +61,12 @@ class TrashLanguageOverviewSubscriber implements EventSubscriberInterface {
    *   The Kernel View event.
    */
   public function onView(ViewEvent $event): void {
-    if (is_array($event->getControllerResult()) && isset($event->getControllerResult()['content_translation_overview'])) {
-      $build = $event->getControllerResult();
+    $build = $event->getControllerResult();
+    if (is_array($build) && isset($build['content_translation_overview'])) {
       // The entity set by the controller may be any revision and language,
       // depending on what was processed last in the list.
-      /** @var \Drupal\Core\Entity\EntityInterface $entity */
-      $entity = $build['#entity'];
-      $entity_type = $entity->getEntityType();
-      if (!$entity instanceof ContentEntityInterface || !$this->trashManager->isEntityTypeEnabled($entity_type)) {
+      $entity = $build['#entity'] ?? NULL;
+      if (!$entity instanceof ContentEntityInterface || !$this->trashManager->isEntityTypeEnabled($entity->getEntityType())) {
         return;
       }
 

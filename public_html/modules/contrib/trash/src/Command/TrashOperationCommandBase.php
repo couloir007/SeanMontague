@@ -93,6 +93,12 @@ abstract class TrashOperationCommandBase extends Command {
 
   /**
    * Parses a comma-separated list of entity IDs into an array.
+   *
+   * @param string|null $entity_ids
+   *   A comma-separated list of entity IDs.
+   *
+   * @return string[]|null
+   *   The entity IDs, or NULL when none are given.
    */
   private function parseIds(?string $entity_ids): ?array {
     if ($entity_ids === NULL || trim($entity_ids) === '') {

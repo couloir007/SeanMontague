@@ -137,21 +137,49 @@ class TrashMenuLinkWseMenuTest extends TrashMenuLinkTest {
   public function testPublishingWorkspaceWithTrashedMenuLink(): void {
     $link = $this->createMenuLink('Published Link');
     $plugin_id = $link->getPluginId();
+    $other = $this->createMenuLink('Other');
+    $child = $this->createMenuLink('Child', 'internal:/', $link->uuid());
     $this->assertSame(1, $this->countMenuTreeRows($plugin_id));
 
     $workspace = Workspace::create(['label' => 'Publishing']);
     $workspace->save();
 
-    $this->workspaceManager->executeInWorkspace($workspace->id(), function () use ($link): void {
-      $this->getEntityTypeManager()->getStorage('menu_link_content')->delete([$link]);
+    $this->workspaceManager->executeInWorkspace($workspace->id(), function () use ($link, $other): void {
+      $this->getEntityTypeManager()->getStorage('menu_link_content')->delete([$link, $other]);
     });
     $this->assertSame(1, $this->countMenuTreeRows($plugin_id), 'Live keeps the link while the workspace is unpublished.');
+    $this->assertArrayHasKey($child->getPluginId(), $this->loadMenuTree('test-menu')[$plugin_id]->subtree, 'Live keeps the child below the link.');
+
+    // The soft-delete saves the child at the top level in the workspace. A
+    // rebuild of the workspace tree keeps the link hidden there.
+    $in_workspace = fn (): string => $this->workspaceManager->executeInWorkspace($workspace->id(), fn (): string => MenuLinkContent::load($child->id())->getParentId());
+    $this->assertSame('', $in_workspace());
+    $this->workspaceManager->executeInWorkspace($workspace->id(), fn () => \Drupal::service('wse_menu.tree_storage')->rebuildWorkspaceMenuTree($workspace));
+    $tree = $this->loadMenuTreeInWorkspace($workspace, 'test-menu');
+    $this->assertArrayNotHasKey($plugin_id, $tree, 'A rebuild of the workspace tree keeps the trashed link out of it.');
+    $this->assertArrayNotHasKey($other->getPluginId(), $tree);
+    $this->assertArrayHasKey($child->getPluginId(), $tree);
+    $this->assertArrayHasKey($plugin_id, $this->loadMenuTree('test-menu'), 'Live keeps the link after a rebuild of the workspace tree.');
+
+    // Live adds a link below the trashed link before the publish.
+    $late = $this->createMenuLink('Late', 'internal:/', $link->uuid());
 
     \Drupal::service('workspaces.operation_factory')->getPublisher($workspace)->publish();
 
     $this->assertEmpty(MenuLinkContent::load($link->id()), 'The link is trashed in Live after publishing.');
+    $this->assertEmpty(MenuLinkContent::load($other->id()));
+    $this->assertSame(0, $this->countMenuTreeRows($other->getPluginId()));
     $this->assertSame(0, $this->countMenuTreeRows($plugin_id), 'Publishing a trashed link must remove its Live menu tree row.');
     $this->assertArrayNotHasKey($plugin_id, $this->loadMenuTree('test-menu'));
+    $this->assertSame('', MenuLinkContent::load($child->id())->getParentId());
+    // The removal of the trashed link from Live's tree moves the late link to
+    // the top level, and its entity keeps the trashed link as parent.
+    $tree = $this->loadMenuTree('test-menu');
+    $this->assertArrayHasKey($child->getPluginId(), $tree);
+    $this->assertArrayHasKey($late->getPluginId(), $tree);
+    $this->assertSame($plugin_id, MenuLinkContent::load($late->id())->getParentId());
+    \Drupal::service('plugin.manager.menu.link')->rebuild();
+    $this->assertArrayNotHasKey($plugin_id, $this->loadMenuTree('test-menu'), 'A rebuild after the publish keeps the trashed link out of Live.');
   }
 
   /**

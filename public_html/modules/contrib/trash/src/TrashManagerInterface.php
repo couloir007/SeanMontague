@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\trash;
 
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeInterface;
 use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\trash\Handler\TrashHandlerInterface;
@@ -40,7 +41,7 @@ interface TrashManagerInterface {
   /**
    * Gets the IDs of all entity types which can use the Trash.
    *
-   * @return array
+   * @return string[]
    *   An array of all trash-enabled entity type IDs.
    */
   public function getEnabledEntityTypes(): array;
@@ -106,6 +107,63 @@ interface TrashManagerInterface {
    * @phpstan-return T
    */
   public function executeInTrashContext($context, callable $function): mixed;
+
+  /**
+   * Runs a soft-delete or restore operation in a transaction or savepoint.
+   *
+   * Operations can be nested, like the soft-delete of a menu link together with
+   * its node. The callbacks of a nested operation are kept until the outermost
+   * operation ends. A nested operation that fails runs its own callbacks
+   * immediately.
+   *
+   * @param \Drupal\Core\Database\Connection $connection
+   *   The database connection of the entity storage. Nested operations must use
+   *   the same connection.
+   * @param callable(): T $function
+   *   The operation. An exception thrown by it rolls back the transaction, runs
+   *   the registered callbacks and is thrown again.
+   *
+   * @return mixed
+   *   The callable's return value.
+   *
+   * @template T
+   * @phpstan-return T
+   */
+  public function executeOperation(Connection $connection, callable $function): mixed;
+
+  /**
+   * Determines whether a soft-delete or restore operation is running.
+   *
+   * @return bool
+   *   TRUE if an operation is running, FALSE otherwise.
+   */
+  public function isOperationActive(): bool;
+
+  /**
+   * Adds a callback that runs after the current operation ends.
+   *
+   * The callbacks run in order of their registration after a commit, and in
+   * reverse order after a rollback. The entity caches can hold state that was
+   * rolled back, so a callback must reset them before it loads an entity. A
+   * callback that throws is logged and doesn't stop the other callbacks. The
+   * callbacks are lost when the process exits.
+   *
+   * Outside an operation, the callback is attached to the active database
+   * transaction, if there is one, and runs immediately otherwise. This covers
+   * the trash hooks invoked by the save that removes a translation.
+   *
+   * When the caller has a transaction open around the operation, the callbacks
+   * run when that root transaction ends. A rollback to a savepoint of the
+   * caller can't be detected, so a callback must compare the stored entity with
+   * the expected state before it changes anything outside the database. The
+   * same check covers a rollback that failed, for example after a MySQL DDL
+   * statement committed the transaction.
+   *
+   * @param callable(bool): void $callback
+   *   The callback. It receives TRUE after a commit and FALSE after a failure.
+   *   A DDL statement can have committed the changes made before the failure.
+   */
+  public function addOperationCallback(callable $callback): void;
 
   /**
    * Registers a trash handler.

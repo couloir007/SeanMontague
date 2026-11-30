@@ -4,34 +4,29 @@ declare(strict_types=1);
 
 namespace Drupal\trash\Plugin\Validation\Constraint;
 
-use Drupal\Component\Datetime\TimeInterface;
-use Drupal\Core\DependencyInjection\AutowireTrait;
-use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+use Drupal\trash\AutoPurgePeriod;
 use Symfony\Component\Validator\Constraint;
 use Symfony\Component\Validator\ConstraintValidator;
 
 /**
- * Validates that a given string can be used as a period in the past.
+ * Validates that a given string can be used as an auto-purge period.
+ *
+ * @see \Drupal\trash\AutoPurgePeriod::fromString()
  */
-class ValidAutoPurgePeriodConstraintValidator extends ConstraintValidator implements ContainerInjectionInterface {
-
-  use AutowireTrait;
-
-  public function __construct(
-    protected TimeInterface $time,
-  ) {}
+class ValidAutoPurgePeriodConstraintValidator extends ConstraintValidator {
 
   /**
    * {@inheritdoc}
    */
   public function validate(mixed $value, Constraint $constraint): void {
-    if (empty($value)) {
+    // The PrimitiveType constraint of the 'string' schema type reports arrays
+    // and other values that can't be cast to a string.
+    if (empty($value) || (!is_scalar($value) && !$value instanceof \Stringable)) {
       return;
     }
 
     assert($constraint instanceof ValidAutoPurgePeriodConstraint);
-    $timestamp = strtotime(sprintf("-%s", $value));
-    if (!$timestamp || $timestamp >= $this->time->getCurrentTime()) {
+    if (AutoPurgePeriod::fromString((string) $value) === NULL) {
       $this->context->addViolation($constraint->message, ['@value' => $value]);
     }
   }

@@ -79,7 +79,7 @@ class TrashAliasRepositoryTest extends TrashKernelTestBase {
     // Verify the alias can be found.
     $result = $this->aliasRepository->lookupByAlias('/test-alias', 'en');
     $this->assertNotNull($result, 'Alias found before deletion.');
-    $this->assertEquals('/node/1', $result['path']);
+    $this->assertSame('/node/1', $result['path']);
 
     // Soft delete the alias.
     $alias->delete();
@@ -110,7 +110,7 @@ class TrashAliasRepositoryTest extends TrashKernelTestBase {
     // Verify it's now accessible via repository.
     $result = $this->aliasRepository->lookupByAlias('/test-alias', 'en');
     $this->assertNotNull($result, 'Restored alias is accessible.');
-    $this->assertEquals('/node/1', $result['path']);
+    $this->assertSame('/node/1', $result['path']);
   }
 
   /**
@@ -209,21 +209,21 @@ class TrashAliasRepositoryTest extends TrashKernelTestBase {
 
     // Prime the cache by looking up the alias.
     $path = $this->aliasManager->getPathByAlias('/test-cache', 'en');
-    $this->assertEquals('/node/30', $path);
+    $this->assertSame('/node/30', $path);
 
     // Delete the alias.
     $alias->delete();
 
     // The cache should be cleared, so lookup should return the alias itself.
     $path = $this->aliasManager->getPathByAlias('/test-cache', 'en');
-    $this->assertEquals('/test-cache', $path, 'Deleted alias not found after cache clear.');
+    $this->assertSame('/test-cache', $path, 'Deleted alias not found after cache clear.');
 
     // Restore the alias.
     $this->restoreEntity('path_alias', $alias->id());
 
     // The cache should be cleared again, so lookup should find it.
     $path = $this->aliasManager->getPathByAlias('/test-cache', 'en');
-    $this->assertEquals('/node/30', $path, 'Restored alias found after cache clear.');
+    $this->assertSame('/node/30', $path, 'Restored alias found after cache clear.');
   }
 
   /**
@@ -261,7 +261,7 @@ class TrashAliasRepositoryTest extends TrashKernelTestBase {
     // Verify the new alias is found.
     $result = $this->aliasRepository->lookupByAlias('/test-uuid', 'en');
     $this->assertNotNull($result, 'New alias found via repository.');
-    $this->assertEquals('/node/40', $result['path']);
+    $this->assertSame('/node/40', $result['path']);
 
     // Try to restore the original alias - should fail due to conflict.
     $this->expectException(UnrestorableEntityException::class);

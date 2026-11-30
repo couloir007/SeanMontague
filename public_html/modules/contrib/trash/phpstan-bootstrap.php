@@ -21,3 +21,11 @@ if (!class_exists('Drupal\trash\Plugin\Search\TrashNodeSearchBase', FALSE)) {
     class_alias('Drupal\node\Plugin\Search\NodeSearch', 'Drupal\trash\Plugin\Search\TrashNodeSearchBase');
   }
 }
+
+// TrashNodeAccessRebuild extends core's NodeAccessRebuild, which only exists
+// from Drupal 11.4 on. TrashServiceProvider only uses it when the service
+// exists, so below 11.4 a stub with the overridden methods is enough for
+// static analysis.
+if (!class_exists('Drupal\node\NodeAccessRebuild')) {
+  require_once __DIR__ . '/tests/phpstan/NodeAccessRebuild.php';
+}

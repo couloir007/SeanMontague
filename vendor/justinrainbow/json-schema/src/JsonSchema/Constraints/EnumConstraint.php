@@ -45,7 +45,11 @@ class EnumConstraint extends Constraint
                 return;
             }
 
-            if (DeepComparer::isEqual($element, $enum)) {
+            if (($type === $enumType) && DeepComparer::isEqual($element, $enum)) {
+                return;
+            }
+
+            if (is_numeric($element) && is_numeric($enum) && DeepComparer::isEqual((float) $element, (float) $enum)) {
                 return;
             }
         }

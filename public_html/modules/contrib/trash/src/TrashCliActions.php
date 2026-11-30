@@ -9,7 +9,6 @@ use Drupal\Core\Entity\TranslatableInterface;
 use Drupal\Core\Language\LanguageManagerInterface;
 use Drupal\Core\Site\Settings;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
-use Drupal\views\Entity\View;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
@@ -35,6 +34,9 @@ class TrashCliActions {
 
   /**
    * Gets the IDs of all trash-enabled entity types.
+   *
+   * @return string[]
+   *   The trash-enabled entity type IDs.
    */
   public function getEnabledEntityTypes(): array {
     return $this->trashManager->getEnabledEntityTypes();
@@ -60,6 +62,18 @@ class TrashCliActions {
 
   /**
    * Builds the confirmation question for a restore or purge operation.
+   *
+   * @param string $operation
+   *   The operation, either 'restore' or 'purge'.
+   * @param string|null $entity_type_id
+   *   The entity type ID. Only NULL when $all is TRUE.
+   * @param string[]|null $entity_ids
+   *   The entity IDs, or NULL for all entities of the entity type.
+   * @param bool $all
+   *   Whether the operation runs on all trash-enabled entity types.
+   *
+   * @return string
+   *   The confirmation question.
    */
   public function confirmationQuestion(string $operation, ?string $entity_type_id, ?array $entity_ids, bool $all): string {
     if ($all) {
@@ -67,6 +81,7 @@ class TrashCliActions {
         '@operation' => $operation,
       ]);
     }
+    assert($entity_type_id !== NULL);
     if (!$entity_ids) {
       return (string) $this->t('Are you sure you want to @operation all data for the @entity_type_id entity type?', [
         '@operation' => $operation,
@@ -82,6 +97,12 @@ class TrashCliActions {
 
   /**
    * Returns the labels of the given entity types, keyed by entity type ID.
+   *
+   * @param string[] $entity_type_ids
+   *   The entity type IDs.
+   *
+   * @return array<string, string>
+   *   The entity type labels, keyed by entity type ID.
    */
   public function getEntityTypeLabels(array $entity_type_ids): array {
     $labels = [];
@@ -96,6 +117,9 @@ class TrashCliActions {
    *
    * Entity types without Views integration get the fallback table on the Trash
    * overview page, so there is no View to export for them.
+   *
+   * @return string[]
+   *   The IDs of the entity types with Views integration.
    *
    * @see \Drupal\trash\Controller\TrashController::listing()
    */
@@ -125,11 +149,20 @@ class TrashCliActions {
 
   /**
    * Builds the confirmation question for the export-views operation.
+   *
+   * @param bool $all
+   *   Whether the views are exported for all trash-enabled entity types.
+   * @param string|null $entity_type_id
+   *   The entity type ID. Only NULL when $all is TRUE.
+   *
+   * @return string
+   *   The confirmation question.
    */
   public function exportConfirmationQuestion(bool $all, ?string $entity_type_id): string {
     if ($all) {
       return (string) $this->t('Are you sure you want to export the Trash overview page view for all Trash entity types?');
     }
+    assert($entity_type_id !== NULL);
     return (string) $this->t('Are you sure you want to export the Trash overview page views for the @entity_type entity type?', [
       '@entity_type' => $this->entityTypeManager->getDefinition($entity_type_id)->getLabel(),
     ]);
@@ -137,6 +170,13 @@ class TrashCliActions {
 
   /**
    * Exports the Trash overview page views for the given entity types.
+   *
+   * @param \Symfony\Component\Console\Style\SymfonyStyle $io
+   *   The I/O style used for the messages.
+   * @param string[] $entity_type_ids
+   *   The entity type IDs.
+   * @param bool $overwrite
+   *   Whether to replace views that already exist.
    */
   public function exportViews(SymfonyStyle $io, array $entity_type_ids, bool $overwrite): void {
     foreach ($entity_type_ids as $entity_type_id) {
@@ -148,7 +188,7 @@ class TrashCliActions {
         continue;
       }
 
-      $trash_view = View::load('trash_' . $entity_type_id);
+      $trash_view = $this->entityTypeManager->getStorage('view')->load('trash_' . $entity_type_id);
       if (!$trash_view || $overwrite) {
         $view_executable = $this->trashViewBuilder->buildView($entity_type, TRUE);
         if ($overwrite && $trash_view) {
@@ -212,7 +252,7 @@ class TrashCliActions {
    *   The I/O style used for progress and warnings.
    * @param string $operation
    *   The operation to perform, either 'restore' or 'purge'.
-   * @param array $entity_type_ids
+   * @param string[] $entity_type_ids
    *   An array of entity type IDs.
    * @param array|null $entity_ids
    *   An array of entity IDs.

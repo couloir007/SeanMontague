@@ -78,6 +78,48 @@ class MultilingualNodeAccessTest extends NodeAccessTest {
   }
 
   /**
+   * A translation is restored by its own owner, not the original's owner.
+   */
+  public function testRestoreOwnTranslationAccess(): void {
+    $this->getTrashManager()->setTrashContext('active');
+    $permissions = ['access content', 'restore own node entities'];
+    // Content Translation also requires its update access to restore a
+    // translation.
+    if ($this->container->get('module_handler')->moduleExists('content_translation')) {
+      $permissions[] = 'translate article node';
+      $permissions[] = 'update content translations';
+    }
+    $author = $this->createUser($permissions);
+    $translator = $this->createUser($permissions);
+
+    $node = $this->createEntity('node', [
+      'type' => 'article',
+      'langcode' => 'en',
+      'uid' => $author->id(),
+    ]);
+    $context = ['entity' => $node];
+    $this->performAction(['add-translation', ['de', ['title' => $this->randomString(), 'uid' => $translator->id()]]], $context);
+    $this->performAction(['delete-translation', 'de'], $context);
+    $this->performAction('reload-entity', $context);
+    $this->performAction(['switch-translation', 'de'], $context);
+    $german = $context['entity'];
+
+    $this->assertTrue($german->access('restore', $translator));
+    $this->assertFalse($german->access('restore', $author));
+    $this->assertSame("Only the owner can restore this translation without the 'restore node translations' permission.", $german->access('restore', $author, TRUE)->getReason());
+
+    // When the original language is deleted too, restoring the translation
+    // also needs access to restore the original, so its owner has to match.
+    $this->performAction(['switch-translation', 'en'], $context);
+    $this->performAction('delete', $context);
+    $this->performAction(['switch-translation', 'de'], $context);
+    $german = $context['entity'];
+    $this->assertFalse($german->access('restore', $translator));
+    $this->assertFalse($german->access('restore', $author));
+    $this->assertTrue($german->getUntranslated()->access('restore', $author));
+  }
+
+  /**
    * {@inheritdoc}
    */
   public static function providerTestEntityAccess(): iterable {

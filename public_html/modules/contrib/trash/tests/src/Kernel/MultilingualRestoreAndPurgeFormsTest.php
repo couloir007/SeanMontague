@@ -52,7 +52,7 @@ class MultilingualRestoreAndPurgeFormsTest extends TrashKernelTestBase {
   protected AccountInterface $purger;
 
   /**
-   * A user who can purge entities but not individual translations.
+   * A user who can purge translations but not whole entities.
    */
   protected AccountInterface $limitedPurger;
 
@@ -84,12 +84,10 @@ class MultilingualRestoreAndPurgeFormsTest extends TrashKernelTestBase {
     $this->purger = $this->createUser([
       'access content',
       'purge node entities',
-      'translate article node',
-      'delete content translations',
     ]);
     $this->limitedPurger = $this->createUser([
       'access content',
-      'purge node entities',
+      'purge node translations',
     ]);
   }
 
@@ -211,11 +209,11 @@ class MultilingualRestoreAndPurgeFormsTest extends TrashKernelTestBase {
    * Tests warnings and counts on the bulk purge form.
    */
   public function testBulkPurgeForm(): void {
-    $this->setCurrentUser($this->limitedPurger);
+    $this->setCurrentUser($this->purger);
 
     // Purging via the default-translation row destroys the whole entity, as
-    // the confirm page promises. A sibling translation whose own access check
-    // failed is collateral of that purge, so no permissions warning is shown.
+    // the confirm page promises, together with the selected sibling
+    // translation.
     $node = $this->createTranslatedNode('First');
     $node->delete();
     $this->seedSelection('trash_purge_multiple_confirm', [$node->id() => ['en' => 'en', 'sv' => 'sv']]);
@@ -226,19 +224,18 @@ class MultilingualRestoreAndPurgeFormsTest extends TrashKernelTestBase {
     $this->assertMessages(['Permanently deleted 3 items.'], []);
     $this->assertNull($this->loadTrashedEntity('node', $node->id()));
 
-    // A selected translation the user cannot purge, with no whole-entity
-    // purge involved, is reported and kept.
+    // A selected row the user cannot purge is reported and kept.
+    $this->setCurrentUser($this->limitedPurger);
     $node = $this->createTranslatedNode('Second');
-    $node->removeTranslation('sv');
-    $node->save();
-    $this->seedSelection('trash_purge_multiple_confirm', [$node->id() => ['sv' => 'sv']]);
+    $node->delete();
+    $this->seedSelection('trash_purge_multiple_confirm', [$node->id() => ['en' => 'en']]);
     $this->submitBulkForm(EntityPurgeMultipleForm::class);
     $this->assertMessages([], ['1 item has not been deleted because you do not have the necessary permissions.']);
-    $this->assertTranslationDeletionState($node->id(), ['en' => FALSE, 'sv' => TRUE]);
+    $this->assertTranslationDeletionState($node->id(), ['en' => TRUE, 'sv' => TRUE, 'de' => TRUE]);
 
-    // With translation permissions, purging translation rows removes only
-    // those translations and counts them individually.
-    $this->setCurrentUser($this->purger);
+    // Purging translation rows removes only those translations and counts
+    // them individually. The translation purge permission is enough, without
+    // any Content Translation permission.
     $node = $this->createTranslatedNode('Third');
     $node->delete();
     $this->seedSelection('trash_purge_multiple_confirm', [$node->id() => ['sv' => 'sv', 'de' => 'de']]);

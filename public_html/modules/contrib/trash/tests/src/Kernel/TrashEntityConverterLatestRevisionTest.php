@@ -66,13 +66,13 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
       'load_latest_revision' => TRUE,
       'type' => 'entity:entity_test_mulrev',
     ], 'foo', []);
-    $this->assertEquals(NULL, $converted);
+    $this->assertNull($converted);
 
     $converted = $this->converter->convert(1, [
       'load_latest_revision' => TRUE,
       'type' => 'entity:entity_test_mulrev',
     ], 'foo', ['language' => new Language(['id' => 'de'])]);
-    $this->assertEquals(NULL, $converted);
+    $this->assertNull($converted);
   }
 
   /**
@@ -96,7 +96,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
     ], 'foo', ['language' => new Language(['id' => 'de'])]);
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
     $this->assertEquals($entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
-    $this->assertEquals('de', $converted->language()->getId());
+    $this->assertSame('de', $converted->language()->getId());
   }
 
   /**
@@ -126,7 +126,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
 
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
     $this->assertEquals($entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
-    $this->assertEquals('de', $converted->language()->getId());
+    $this->assertSame('de', $converted->language()->getId());
   }
 
   /**
@@ -155,7 +155,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
 
     // The default loaded language is still 'en'.
     EntityTestMulRev::load($entity->id());
-    $this->assertEquals('en', $entity->language()->getId());
+    $this->assertSame('en', $entity->language()->getId());
 
     // The converter will load the latest revision in the correct language.
     // Without an explicit language parameter, this is German.
@@ -164,7 +164,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
       'type' => 'entity:entity_test_mulrev',
     ], 'foo', []);
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
-    $this->assertEquals('de', $converted->language()->getId());
+    $this->assertSame('de', $converted->language()->getId());
     $this->assertEquals($translated_entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
 
     // With an en language parameter, it is English, and the previous revision.
@@ -173,7 +173,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
       'type' => 'entity:entity_test_mulrev',
     ], 'foo', ['language' => new Language(['id' => 'en'])]);
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
-    $this->assertEquals('en', $converted->language()->getId());
+    $this->assertSame('en', $converted->language()->getId());
     $this->assertEquals($entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
 
     // Revert back to English as default language.
@@ -185,7 +185,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
       'type' => 'entity:entity_test_mulrev',
     ], 'foo', []);
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
-    $this->assertEquals('en', $converted->language()->getId());
+    $this->assertSame('en', $converted->language()->getId());
     $this->assertEquals($entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
 
     // It will still load the German version if explicitly told to.
@@ -194,7 +194,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
       'type' => 'entity:entity_test_mulrev',
     ], 'foo', ['language' => new Language(['id' => 'de'])]);
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
-    $this->assertEquals('de', $converted->language()->getId());
+    $this->assertSame('de', $converted->language()->getId());
     $this->assertEquals($translated_entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
   }
 
@@ -234,7 +234,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
     ], 'foo', ['language' => new Language(['id' => 'de'])]);
     $this->assertInstanceOf(EntityTestMulRev::class, $converted);
     $this->assertEquals($entity->getLoadedRevisionId(), $converted->getLoadedRevisionId());
-    $this->assertEquals('de', $converted->language()->getId());
+    $this->assertSame('de', $converted->language()->getId());
   }
 
   /**
@@ -258,7 +258,7 @@ class TrashEntityConverterLatestRevisionTest extends KernelTestBase {
     ], 'foo', ['language' => new Language(['id' => 'de'])]);
 
     $this->assertEquals($entity->id(), $converted->id());
-    $this->assertEquals('de', $converted->language()->getId());
+    $this->assertSame('de', $converted->language()->getId());
   }
 
   /**

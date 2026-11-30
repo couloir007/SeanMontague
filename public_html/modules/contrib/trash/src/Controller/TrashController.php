@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\trash\Controller;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Datetime\DateFormatterInterface;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
@@ -18,6 +19,7 @@ use Drupal\Core\Entity\TranslatableInterface;
 use Drupal\Core\Language\LanguageInterface;
 use Drupal\Core\Routing\TrustedRedirectResponse;
 use Drupal\Core\Url;
+use Drupal\trash\AutoPurgePeriod;
 use Drupal\trash\TrashManagerInterface;
 use Drupal\trash\TrashViewBuilder;
 use Drupal\user\EntityOwnerInterface;
@@ -51,8 +53,9 @@ class TrashController extends ControllerBase implements ContainerInjectionInterf
    * @param string|null $entity_type_id
    *   The ID of the entity type to render.
    *
-   * @return array
-   *   A render array.
+   * @return array|\Symfony\Component\HttpFoundation\RedirectResponse
+   *   A render array, or a redirect to the main trash page for the default
+   *   entity type.
    */
   public function listing(?string $entity_type_id = NULL): array|RedirectResponse {
     $enabled_entity_types = $this->trashManager->getEnabledEntityTypes();
@@ -91,9 +94,12 @@ class TrashController extends ControllerBase implements ContainerInjectionInterf
   protected function render(string $entity_type_id): array {
     $build = [];
     $trash_settings = $this->config('trash.settings');
-    if ($trash_settings->get('auto_purge.enabled')) {
-      $timestamp = strtotime(sprintf('+%s', $trash_settings->get('auto_purge.after')));
-      $time_period = $this->dateFormatter->formatDiff($this->time->getCurrentTime(), $timestamp);
+    // TrashEntityPurger doesn't purge anything when the period can't be
+    // parsed, so there is no time period to show then.
+    $period = $trash_settings->get('auto_purge.enabled') ? AutoPurgePeriod::fromString((string) $trash_settings->get('auto_purge.after')) : NULL;
+    if ($period !== NULL) {
+      $now = $this->time->getCurrentTime();
+      $time_period = $this->dateFormatter->formatDiff($now, $period->end($now));
       $build['auto_purge_message'] = [
         '#type' => 'html_tag',
         '#tag' => 'p',
@@ -370,14 +376,19 @@ class TrashController extends ControllerBase implements ContainerInjectionInterf
       ? $this->entityTypeManager->getListBuilder($entity_type->id())
       : $this->entityTypeManager->createHandlerInstance(EntityListBuilder::class, $entity_type);
 
+    // The operations can vary per user, for example with the 'restore own'
+    // permissions, so their cacheability is kept, as core's
+    // EntityListBuilder::buildOperations() does.
+    $cacheability = new CacheableMetadata();
     $row['operations']['data'] = [
       '#type' => 'operations',
-      '#links' => $list_builder->getOperations($entity) ?? [],
+      '#links' => $list_builder->getOperations($entity, $cacheability) ?? [],
       // Allow links to use modals.
       '#attached' => [
         'library' => ['core/drupal.dialog.ajax'],
       ],
     ];
+    $cacheability->applyTo($row['operations']['data']);
 
     return $row;
   }

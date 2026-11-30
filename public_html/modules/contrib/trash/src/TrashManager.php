@@ -6,6 +6,7 @@ namespace Drupal\trash;
 
 use Drupal\Core\Cache\CacheTagsInvalidatorInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\DependencyInjection\DependencySerializationTrait;
 use Drupal\Core\Entity\EntityDefinitionUpdateManagerInterface;
 use Drupal\Core\Entity\EntityLastInstalledSchemaRepositoryInterface;
@@ -14,6 +15,7 @@ use Drupal\Core\Entity\Sql\SqlContentEntityStorage;
 use Drupal\Core\Field\BaseFieldDefinition;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\trash\Handler\TrashHandlerInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
@@ -37,10 +39,18 @@ class TrashManager implements TrashManagerInterface {
    */
   protected array $handlers = [];
 
+  /**
+   * The innermost running operation.
+   */
+  protected ?TrashOperation $operation = NULL;
+
   public function __construct(
     protected ConfigFactoryInterface $configFactory,
     #[Autowire(service: 'entity.memory_cache')]
     protected CacheTagsInvalidatorInterface $entityMemoryCache,
+    protected Connection $database,
+    #[Autowire(service: 'logger.channel.trash')]
+    protected LoggerInterface $logger,
   ) {}
 
   /**
@@ -160,6 +170,48 @@ class TrashManager implements TrashManagerInterface {
     finally {
       $this->setTrashContext($previous);
     }
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function executeOperation(Connection $connection, callable $function): mixed {
+    $parent = $this->operation;
+    $operation = new TrashOperation($connection, $this->logger, $connection->startTransaction(), $parent);
+
+    $this->operation = $operation;
+    try {
+      $result = $function();
+    }
+    catch (\Throwable $e) {
+      $this->operation = $parent;
+      $operation->rollBack();
+      throw $e;
+    }
+    $this->operation = $parent;
+    $operation->commit();
+
+    return $result;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function isOperationActive(): bool {
+    return $this->operation !== NULL;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function addOperationCallback(callable $callback): void {
+    if ($this->operation) {
+      $this->operation->addCallback($callback);
+      return;
+    }
+    $operation = new TrashOperation($this->database, $this->logger);
+    $operation->addCallback($callback);
+    $operation->commit();
   }
 
   /**

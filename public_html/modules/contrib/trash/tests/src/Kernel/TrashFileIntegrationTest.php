@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\trash\Kernel;
 
+use Drupal\Core\Access\AccessResult;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\file\Entity\File;
@@ -75,11 +76,22 @@ class TrashFileIntegrationTest extends TrashKernelTestBase {
 
   /**
    * Tests that a file trashed together with its media comes back on restore.
+   *
+   * Also tests that the 'restore own' permissions check each entity's own
+   * owner, when the media item and its file have different owners.
    */
   public function testRestoreBringsBackCoTrashedFile(): void {
+    $media_owner = $this->createUser(['restore own media entities', 'restore own file entities']);
+    $file_owner = $this->createUser(['restore own media entities', 'restore own file entities']);
+    $restorer = $this->createUser(['restore media entities', 'restore file entities']);
+
     $file = $this->createPublicFile('public://media-files/report.pdf', 'REPORT');
+    $file->setOwnerId($file_owner->id());
+    $file->save();
     $original_uri = $file->getFileUri();
     $media = $this->createMedia($file);
+    $media->setOwnerId($media_owner->id());
+    $media->save();
 
     // A second media item sharing the file, so the shared file is restored
     // once and the second restore finds it already live.
@@ -97,6 +109,19 @@ class TrashFileIntegrationTest extends TrashKernelTestBase {
     $this->assertSame($trashed_media->get('deleted')->value, $trashed_file->get('deleted')->value);
     $this->assertFileDoesNotExist($original_uri);
     $this->assertFileExists($trashed_file->getFileUri());
+
+    foreach ([
+      [$trashed_file, $file_owner, $media_owner],
+      [$trashed_media, $media_owner, $file_owner],
+    ] as [$entity, $owner, $non_owner]) {
+      $this->assertTrue($entity->access('restore', $owner));
+      $this->assertFalse($entity->access('restore', $non_owner));
+      $this->assertTrue($entity->access('restore', $restorer));
+      $this->assertFalse($entity->access('purge', $owner));
+      $result = $entity->access('restore', $owner, TRUE);
+      assert($result instanceof AccessResult);
+      $this->assertContains('user', $result->getCacheContexts());
+    }
 
     $this->restoreEntity('media', $media->id());
     $this->assertNotEmpty(Media::load($media->id()));

@@ -103,7 +103,7 @@ class TrashEntityCacheBackend implements CacheBackendInterface, CacheTagsInvalid
       }
     }
 
-    if (!$entity_ids || !$active_workspace = $this->getActiveWorkspace()) {
+    if (!$entity_ids || !$this->workspaceTracker || !$active_workspace = $this->getActiveWorkspace()) {
       return [];
     }
 

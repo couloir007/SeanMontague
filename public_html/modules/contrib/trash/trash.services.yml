@@ -29,6 +29,10 @@ services:
     tags:
       - { name: event_subscriber }
 
+  Drupal\trash\Hook\TrashSearchApiHooks:
+    tags:
+      - { name: event_subscriber }
+
   Drupal\trash\Routing\RouteSubscriber:
     tags:
       - { name: event_subscriber }

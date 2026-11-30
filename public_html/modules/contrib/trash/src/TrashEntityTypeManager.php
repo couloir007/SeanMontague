@@ -135,6 +135,9 @@ final class TrashEntityTypeManager implements EntityTypeManagerInterface {
     if ($lock->acquire($lock_name)) {
       try {
         $code = file_get_contents(__DIR__ . '/../templates/TrashStorage.php.twig');
+        if ($code === FALSE) {
+          throw new \RuntimeException('Unable to read the trash storage class template.');
+        }
         $code = str_replace(
           ['{{ trash_class }}', '{{ original_class }}'],
           [$trash_class, $original_class],
