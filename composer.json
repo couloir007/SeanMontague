@@ -140,6 +140,10 @@
             "php": "8.3.37"
         }
     },
+    "scripts": {
+        "post-install-cmd": ["rm -f public_html/core/install.php"],
+        "post-update-cmd": ["rm -f public_html/core/install.php"]
+    },
     "extra": {
         "drupal-scaffold": {
             "locations": {
